@@ -101,6 +101,7 @@ index 1440e9d..8c2bb82 100644
      {
          ArgumentNullException.ThrowIfNull(signals);
  
+warning: in the working copy of 'PCL.Launcher.Core/Updates/ForkBuildInfo.cs', LF will be replaced by CRLF the next time Git touches it
 -        // 仅在“时区为中国大陆”且“设备地区为中国大陆”时启用限制。
 -        // 设备地区取系统“国家或地区”设置，而不是 OOBE 时写入的设备安装地区。
 -        // 任一项无法确认或不为中国大陆，均不限制。
@@ -172,20 +173,26 @@ index 6fdcfd7..2f7f36a 100644
      public static void ThrowIfRestricted(string feature)
 diff --git a/PCL.Launcher.Core/Updates/ForkBuildInfo.cs b/PCL.Launcher.Core/Updates/ForkBuildInfo.cs
 new file mode 100644
-index 0000000..2f6c860
+index 0000000..b2e5dca
 --- /dev/null
 +++ b/PCL.Launcher.Core/Updates/ForkBuildInfo.cs
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,26 @@
 +namespace PCL.Launcher.Core.Updates;
 +
 +/// <summary>
 +/// 本 fork 构建时嵌入的发布标签，由 CI 在构建前写入本文件；本地构建保持为空字符串。
 +/// 用于判断「当前运行的改版构建」与远端最新 release 是否为同一份构建。
 +/// </summary>
++/// <remarks>
++/// 这里刻意使用 <c>static readonly</c> 而不是 <c>const</c>：
++/// 若用 <c>const</c>，编译器会常量折叠 <see cref="HasBuildTag" /> 与
++/// <see cref="DisableOfficialUpdate" />，使另一侧分支变成「不可达代码」（CS0162），
++/// 而 CI 将警告视为错误，会导致所有构建失败。
++/// </remarks>
 +public static class ForkBuildInfo
 +{
 +    /// <summary>例如 <c>v2.15.1-wocowzj.915f9f0</c>；本地构建为空字符串。</summary>
-+    public const string BuildTag = "";
++    public static readonly string BuildTag = "";
 +
 +    /// <summary>是否为带标签的 CI 构建。本地构建返回 false。</summary>
 +    public static bool HasBuildTag => BuildTag.Length > 0;
@@ -194,7 +201,7 @@ index 0000000..2f6c860
 +    /// 本 fork 固定禁用上游官方自动更新：官方更新会下载官方 exe 并覆盖本改版，
 +    /// 导致去区域限制、关于页署名、改版更新卡片全部丢失。
 +    /// </summary>
-+    public const bool DisableOfficialUpdate = true;
++    public static readonly bool DisableOfficialUpdate = true;
 +}
 diff --git a/PCL.Launcher.Core/Updates/ForkUpdateService.cs b/PCL.Launcher.Core/Updates/ForkUpdateService.cs
 new file mode 100644
