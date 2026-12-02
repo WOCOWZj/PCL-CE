@@ -70,6 +70,214 @@ index e46552e..f5fa6f5 100644
          Assert.IsFalse(result.IsRestricted);
      }
  
+diff --git a/PCL.Core.UI/Resources/Languages/en-GB.axaml b/PCL.Core.UI/Resources/Languages/en-GB.axaml
+index 46c401c..4f95d0c 100644
+--- a/PCL.Core.UI/Resources/Languages/en-GB.axaml
++++ b/PCL.Core.UI/Resources/Languages/en-GB.axaml
+@@ -2561,15 +2561,19 @@
+     <sys:String x:Key="Setup.About.SpecialThanks.GoBlog">Blog</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Bmclapi">Provided BMCLAPI mirror and Forge installation tool. Details at https://bmclapi.bangbang93.com</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Cloud">Provided cloud services for PCL CE.</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Info.DeepSeek">Assisted with the changes in this build.</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.IconDesign">Designed and created the PCL CE icon.</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.LinkModule">Provided the multiplayer module!</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcim">Provided MCIM community resource mirrors and image hosting services for the help centre!</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcmod">Provided Chinese translation of mods and more related information!</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Info.Wocowzj">Modified this build with assistance from DeepSeek.</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Bangbang93">bangbang93</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Name.DeepSeek">DeepSeek</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.EasyTier">EasyTier</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Emperormummy">Emperormummy</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Mcmod">MCMod (MC 百科)</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Pysio">Pysio @ Akaere Network</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Name.Wocowzj">WOCOWZj</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Yunmoan">云默安 @ 至远光辉</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Z0z0r4">z0z0r4</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.OpenMcmod">Website</sys:String>
+@@ -3341,6 +3345,27 @@
+     <sys:String x:Key="Setup.Update.Error.NetworkFailed">Unable to retrieve latest version information. Please check your network connection.</sys:String>
+     <sys:String x:Key="Setup.Update.Install">Download and install</sys:String>
+     <sys:String x:Key="Setup.Update.Flatpak">Update through Flatpak/software centre</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Title">Fork Update</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.OpenReleases">View all fork releases</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Retry">Retry</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.CheckFailed.Hint">The GitHub API may be rate-limited or unreachable. Try again, or open the releases page directly.</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Name">PCL CE · WOCOWZj Fork</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Zip">Download fork zip</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Page">Open fork download page</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Exe">Download fork exe</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">Failed to download the fork update. Check your network and retry.</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">Fork update failed hash verification; the download may be incomplete. Please retry.</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Retry">Retry download</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Progress">Downloading {0}%</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Install">Install fork update</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Desc.New">A new fork build is available, published {0}</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Desc.Latest">Fork build is up to date (published {0})</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.View">View fork changelog</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.Unavailable">No fork changelog available...</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.Title">Fork Update Notes</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.Empty">This fork build has no update summary.</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Checking">Checking for fork updates...</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.CheckFailed">Failed to fetch fork update info. Check your network connection.</sys:String>
+     <sys:String x:Key="Setup.Update.OpenDownload">Open download page</sys:String>
+     <sys:String x:Key="Setup.Update.Latest">Already up to date</sys:String>
+     <sys:String x:Key="Setup.Update.MirrorChyanCdk.Get">Get CDK</sys:String>
+diff --git a/PCL.Core.UI/Resources/Languages/en-US.axaml b/PCL.Core.UI/Resources/Languages/en-US.axaml
+index 46a78cb..f5db056 100644
+--- a/PCL.Core.UI/Resources/Languages/en-US.axaml
++++ b/PCL.Core.UI/Resources/Languages/en-US.axaml
+@@ -2620,15 +2620,19 @@
+     <sys:String x:Key="Setup.About.SpecialThanks.GoBlog">Blog</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Bmclapi">Provided BMCLAPI mirror and Forge installation tool. Details at https://bmclapi.bangbang93.com</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Cloud">Provided cloud services for PCL CE.</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Info.DeepSeek">Assisted with the changes in this build.</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.IconDesign">Designed and created the PCL CE icon.</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.LinkModule">Provided the multiplayer module!</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcim">Provided MCIM community resource mirrors and image hosting services for the help center!</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcmod">Provided Chinese translation of mods and more related information!</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Info.Wocowzj">Modified this build with assistance from DeepSeek.</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Bangbang93">bangbang93</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Name.DeepSeek">DeepSeek</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.EasyTier">EasyTier</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Emperormummy">Emperormummy</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Mcmod">MCMod (MC 百科)</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Pysio">Pysio @ Akaere Network</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Name.Wocowzj">WOCOWZj</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Yunmoan">云默安 @ 至远光辉</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Z0z0r4">z0z0r4</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.OpenMcmod">Website</sys:String>
+@@ -3410,6 +3414,27 @@
+     <sys:String x:Key="Setup.Update.Error.NetworkFailed">Unable to retrieve latest version information. Please check your network connection.</sys:String>
+     <sys:String x:Key="Setup.Update.Install">Download and install</sys:String>
+     <sys:String x:Key="Setup.Update.Flatpak">Update through Flatpak or software center</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Title">Fork Update</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.OpenReleases">View all fork releases</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Retry">Retry</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.CheckFailed.Hint">The GitHub API may be rate-limited or unreachable. Try again, or open the releases page directly.</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Name">PCL CE · WOCOWZj Fork</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Zip">Download fork zip</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Page">Open fork download page</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Exe">Download fork exe</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">Failed to download the fork update. Check your network and retry.</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">Fork update failed hash verification; the download may be incomplete. Please retry.</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Retry">Retry download</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Progress">Downloading {0}%</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Install">Install fork update</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Desc.New">A new fork build is available, published {0}</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Desc.Latest">Fork build is up to date (published {0})</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.View">View fork changelog</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.Unavailable">No fork changelog available...</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.Title">Fork Update Notes</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.Empty">This fork build has no update summary.</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Checking">Checking for fork updates...</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.CheckFailed">Failed to fetch fork update info. Check your network connection.</sys:String>
+     <sys:String x:Key="Setup.Update.OpenDownload">Open download page</sys:String>
+     <sys:String x:Key="Setup.Update.Latest">Already up to date</sys:String>
+     <sys:String x:Key="Setup.Update.MirrorChyanCdk.Get">Get CDK</sys:String>
+diff --git a/PCL.Core.UI/Resources/Languages/zh-CN.axaml b/PCL.Core.UI/Resources/Languages/zh-CN.axaml
+index c0e6a11..b5a0a97 100644
+--- a/PCL.Core.UI/Resources/Languages/zh-CN.axaml
++++ b/PCL.Core.UI/Resources/Languages/zh-CN.axaml
+@@ -2620,15 +2620,19 @@
+     <sys:String x:Key="Setup.About.SpecialThanks.GoBlog">转到博客</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Bmclapi">提供 BMCLAPI 镜像源和 Forge 安装工具，详见 https://bmclapi.bangbang93.com</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Cloud">提供了 PCL CE 的相关云服务</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Info.DeepSeek">协助完成本版本的改版工作</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.IconDesign">设计并制作了 PCL CE 的图标</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.LinkModule">提供了联机模块</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcim">提供了 MCIM 中国模组下载镜像源和帮助库图床！</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcmod">提供了模组名称的中文翻译和更多相关信息！</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Info.Wocowzj">由 WOCOWZj 在 DeepSeek 协助下改版了本版本</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Bangbang93">bangbang93</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Name.DeepSeek">DeepSeek</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.EasyTier">EasyTier</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Emperormummy">Emperormummy</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Mcmod">MC 百科</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Pysio">Pysio @ Akaere Network</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Name.Wocowzj">WOCOWZj</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Yunmoan">云默安 @ 至远光辉</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Z0z0r4">z0z0r4</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.OpenMcmod">打开百科</sys:String>
+@@ -3410,6 +3414,27 @@
+     <sys:String x:Key="Setup.Update.Error.NetworkFailed">无法获取最新版本信息，请检查网络连接</sys:String>
+     <sys:String x:Key="Setup.Update.Install">下载并安装</sys:String>
+     <sys:String x:Key="Setup.Update.Flatpak">请通过 Flatpak 或软件中心更新</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Title">改版更新</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.OpenReleases">查看全部改版发布</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Retry">重试</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.CheckFailed.Hint">GitHub 接口可能被限流或网络不通，可点「重试」，或直接到发布页查看改版版本。</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Name">PCL CE · WOCOWZj 改版</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Zip">下载改版压缩包</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Page">打开改版下载页</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Exe">下载改版 exe</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">下载改版更新失败，请检查网络后重试</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">改版更新文件校验失败，可能下载不完整，请重试</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Retry">重试下载</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Progress">正在下载 {0}%</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Install">安装改版更新</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Desc.New">发现新的改版版本，发布于 {0}</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Desc.Latest">改版已是最新（发布于 {0}）</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.View">查看改版更新日志</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.Unavailable">没有可用的改版更新日志...</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.Title">改版更新说明</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.Empty">这个改版没有提供更新摘要。</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Checking">正在检查改版更新...</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.CheckFailed">无法获取改版更新信息，请检查网络连接</sys:String>
+     <sys:String x:Key="Setup.Update.OpenDownload">打开下载页</sys:String>
+     <sys:String x:Key="Setup.Update.Latest">已是最新版本</sys:String>
+     <sys:String x:Key="Setup.Update.MirrorChyanCdk.Get">获取 CDK</sys:String>
+diff --git a/PCL.Core.UI/Resources/Languages/zh-TW.axaml b/PCL.Core.UI/Resources/Languages/zh-TW.axaml
+index fa44840..3e40534 100644
+--- a/PCL.Core.UI/Resources/Languages/zh-TW.axaml
++++ b/PCL.Core.UI/Resources/Languages/zh-TW.axaml
+@@ -2561,15 +2561,19 @@
+     <sys:String x:Key="Setup.About.SpecialThanks.GoBlog">轉到部落格</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Bmclapi">提供 BMCLAPI 鏡像來源和 Forge 安裝工具，詳見 https://bmclapi.bangbang93.com</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Cloud">提供了 PCL CE 的相關雲服務</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Info.DeepSeek">協助完成本版本的改版工作</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.IconDesign">設計並製作了 PCL CE 的圖示</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.LinkModule">提供了連線模組</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcim">提供了 MCIM 社群資源鏡像來源和幫助庫圖床！</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcmod">提供了模組名稱的中文翻譯和更多相關資訊！</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Info.Wocowzj">由 WOCOWZj 在 DeepSeek 協助下改版了本版本</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Bangbang93">bangbang93</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Name.DeepSeek">DeepSeek</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.EasyTier">EasyTier</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Emperormummy">Emperormummy</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Mcmod">MC 百科</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Pysio">Pysio @ Akaere Network</sys:String>
++    <sys:String x:Key="Setup.About.SpecialThanks.Name.Wocowzj">WOCOWZj</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Yunmoan">雲默安 @ 至遠光輝</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.Name.Z0z0r4">z0z0r4</sys:String>
+     <sys:String x:Key="Setup.About.SpecialThanks.OpenMcmod">開啟百科</sys:String>
+@@ -3341,6 +3345,27 @@
+     <sys:String x:Key="Setup.Update.Error.NetworkFailed">無法取得最新版本資訊，請檢查網路連線</sys:String>
+     <sys:String x:Key="Setup.Update.Install">下載並安裝</sys:String>
+     <sys:String x:Key="Setup.Update.Flatpak">請透過 Flatpak 或軟體中心更新</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Title">改版更新</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.OpenReleases">查看全部改版發佈</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Retry">重試</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.CheckFailed.Hint">GitHub 介面可能被限流或網路不通，可點「重試」，或直接到發佈頁查看改版版本。</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Name">PCL CE · WOCOWZj 改版</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Zip">下載改版壓縮檔</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Page">開啟改版下載頁</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Exe">下載改版 exe</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">下載改版更新失敗，請檢查網路後重試</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">改版更新檔案校驗失敗，可能下載不完整，請重試</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Retry">重試下載</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Progress">正在下載 {0}%</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Install">安裝改版更新</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Desc.New">發現新的改版版本，發佈於 {0}</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Desc.Latest">改版已是最新（發佈於 {0}）</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.View">查看改版更新日誌</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.Unavailable">沒有可用的改版更新日誌...</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.Title">改版更新說明</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Changelog.Empty">這個改版沒有提供更新摘要。</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Checking">正在檢查改版更新...</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.CheckFailed">無法取得改版更新資訊，請檢查網路連線</sys:String>
+     <sys:String x:Key="Setup.Update.OpenDownload">開啟下載頁</sys:String>
+     <sys:String x:Key="Setup.Update.Latest">已是最新版本</sys:String>
+     <sys:String x:Key="Setup.Update.MirrorChyanCdk.Get">取得 CDK</sys:String>
 diff --git a/PCL.Core/App/Essentials/BuildProvenance.cs b/PCL.Core/App/Essentials/BuildProvenance.cs
 index 510f183..6a7aab2 100644
 --- a/PCL.Core/App/Essentials/BuildProvenance.cs
@@ -1009,211 +1217,3 @@ index ea631da..b480f78 100644
          };
      }
  
-diff --git a/PCL.Localization/Languages/en-GB.axaml b/PCL.Localization/Languages/en-GB.axaml
-index 46c401c..4f95d0c 100644
---- a/PCL.Localization/Languages/en-GB.axaml
-+++ b/PCL.Localization/Languages/en-GB.axaml
-@@ -2561,15 +2561,19 @@
-     <sys:String x:Key="Setup.About.SpecialThanks.GoBlog">Blog</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Bmclapi">Provided BMCLAPI mirror and Forge installation tool. Details at https://bmclapi.bangbang93.com</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Cloud">Provided cloud services for PCL CE.</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Info.DeepSeek">Assisted with the changes in this build.</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.IconDesign">Designed and created the PCL CE icon.</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.LinkModule">Provided the multiplayer module!</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcim">Provided MCIM community resource mirrors and image hosting services for the help centre!</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcmod">Provided Chinese translation of mods and more related information!</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Info.Wocowzj">Modified this build with assistance from DeepSeek.</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Bangbang93">bangbang93</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Name.DeepSeek">DeepSeek</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.EasyTier">EasyTier</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Emperormummy">Emperormummy</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Mcmod">MCMod (MC 百科)</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Pysio">Pysio @ Akaere Network</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Name.Wocowzj">WOCOWZj</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Yunmoan">云默安 @ 至远光辉</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Z0z0r4">z0z0r4</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.OpenMcmod">Website</sys:String>
-@@ -3341,6 +3345,27 @@
-     <sys:String x:Key="Setup.Update.Error.NetworkFailed">Unable to retrieve latest version information. Please check your network connection.</sys:String>
-     <sys:String x:Key="Setup.Update.Install">Download and install</sys:String>
-     <sys:String x:Key="Setup.Update.Flatpak">Update through Flatpak/software centre</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Title">Fork Update</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.OpenReleases">View all fork releases</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Retry">Retry</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.CheckFailed.Hint">The GitHub API may be rate-limited or unreachable. Try again, or open the releases page directly.</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Name">PCL CE · WOCOWZj Fork</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Zip">Download fork zip</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Page">Open fork download page</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Exe">Download fork exe</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">Failed to download the fork update. Check your network and retry.</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">Fork update failed hash verification; the download may be incomplete. Please retry.</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Retry">Retry download</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Progress">Downloading {0}%</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Install">Install fork update</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Desc.New">A new fork build is available, published {0}</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Desc.Latest">Fork build is up to date (published {0})</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.View">View fork changelog</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.Unavailable">No fork changelog available...</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.Title">Fork Update Notes</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.Empty">This fork build has no update summary.</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Checking">Checking for fork updates...</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.CheckFailed">Failed to fetch fork update info. Check your network connection.</sys:String>
-     <sys:String x:Key="Setup.Update.OpenDownload">Open download page</sys:String>
-     <sys:String x:Key="Setup.Update.Latest">Already up to date</sys:String>
-     <sys:String x:Key="Setup.Update.MirrorChyanCdk.Get">Get CDK</sys:String>
-diff --git a/PCL.Localization/Languages/en-US.axaml b/PCL.Localization/Languages/en-US.axaml
-index 46a78cb..f5db056 100644
---- a/PCL.Localization/Languages/en-US.axaml
-+++ b/PCL.Localization/Languages/en-US.axaml
-@@ -2620,15 +2620,19 @@
-     <sys:String x:Key="Setup.About.SpecialThanks.GoBlog">Blog</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Bmclapi">Provided BMCLAPI mirror and Forge installation tool. Details at https://bmclapi.bangbang93.com</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Cloud">Provided cloud services for PCL CE.</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Info.DeepSeek">Assisted with the changes in this build.</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.IconDesign">Designed and created the PCL CE icon.</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.LinkModule">Provided the multiplayer module!</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcim">Provided MCIM community resource mirrors and image hosting services for the help center!</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcmod">Provided Chinese translation of mods and more related information!</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Info.Wocowzj">Modified this build with assistance from DeepSeek.</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Bangbang93">bangbang93</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Name.DeepSeek">DeepSeek</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.EasyTier">EasyTier</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Emperormummy">Emperormummy</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Mcmod">MCMod (MC 百科)</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Pysio">Pysio @ Akaere Network</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Name.Wocowzj">WOCOWZj</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Yunmoan">云默安 @ 至远光辉</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Z0z0r4">z0z0r4</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.OpenMcmod">Website</sys:String>
-@@ -3410,6 +3414,27 @@
-     <sys:String x:Key="Setup.Update.Error.NetworkFailed">Unable to retrieve latest version information. Please check your network connection.</sys:String>
-     <sys:String x:Key="Setup.Update.Install">Download and install</sys:String>
-     <sys:String x:Key="Setup.Update.Flatpak">Update through Flatpak or software center</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Title">Fork Update</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.OpenReleases">View all fork releases</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Retry">Retry</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.CheckFailed.Hint">The GitHub API may be rate-limited or unreachable. Try again, or open the releases page directly.</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Name">PCL CE · WOCOWZj Fork</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Zip">Download fork zip</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Page">Open fork download page</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Exe">Download fork exe</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">Failed to download the fork update. Check your network and retry.</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">Fork update failed hash verification; the download may be incomplete. Please retry.</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Retry">Retry download</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Progress">Downloading {0}%</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Install">Install fork update</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Desc.New">A new fork build is available, published {0}</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Desc.Latest">Fork build is up to date (published {0})</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.View">View fork changelog</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.Unavailable">No fork changelog available...</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.Title">Fork Update Notes</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.Empty">This fork build has no update summary.</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Checking">Checking for fork updates...</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.CheckFailed">Failed to fetch fork update info. Check your network connection.</sys:String>
-     <sys:String x:Key="Setup.Update.OpenDownload">Open download page</sys:String>
-     <sys:String x:Key="Setup.Update.Latest">Already up to date</sys:String>
-     <sys:String x:Key="Setup.Update.MirrorChyanCdk.Get">Get CDK</sys:String>
-diff --git a/PCL.Localization/Languages/zh-CN.axaml b/PCL.Localization/Languages/zh-CN.axaml
-index c0e6a11..b5a0a97 100644
---- a/PCL.Localization/Languages/zh-CN.axaml
-+++ b/PCL.Localization/Languages/zh-CN.axaml
-@@ -2620,15 +2620,19 @@
-     <sys:String x:Key="Setup.About.SpecialThanks.GoBlog">转到博客</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Bmclapi">提供 BMCLAPI 镜像源和 Forge 安装工具，详见 https://bmclapi.bangbang93.com</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Cloud">提供了 PCL CE 的相关云服务</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Info.DeepSeek">协助完成本版本的改版工作</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.IconDesign">设计并制作了 PCL CE 的图标</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.LinkModule">提供了联机模块</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcim">提供了 MCIM 中国模组下载镜像源和帮助库图床！</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcmod">提供了模组名称的中文翻译和更多相关信息！</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Info.Wocowzj">由 WOCOWZj 在 DeepSeek 协助下改版了本版本</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Bangbang93">bangbang93</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Name.DeepSeek">DeepSeek</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.EasyTier">EasyTier</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Emperormummy">Emperormummy</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Mcmod">MC 百科</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Pysio">Pysio @ Akaere Network</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Name.Wocowzj">WOCOWZj</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Yunmoan">云默安 @ 至远光辉</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Z0z0r4">z0z0r4</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.OpenMcmod">打开百科</sys:String>
-@@ -3410,6 +3414,27 @@
-     <sys:String x:Key="Setup.Update.Error.NetworkFailed">无法获取最新版本信息，请检查网络连接</sys:String>
-     <sys:String x:Key="Setup.Update.Install">下载并安装</sys:String>
-     <sys:String x:Key="Setup.Update.Flatpak">请通过 Flatpak 或软件中心更新</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Title">改版更新</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.OpenReleases">查看全部改版发布</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Retry">重试</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.CheckFailed.Hint">GitHub 接口可能被限流或网络不通，可点「重试」，或直接到发布页查看改版版本。</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Name">PCL CE · WOCOWZj 改版</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Zip">下载改版压缩包</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Page">打开改版下载页</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Exe">下载改版 exe</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">下载改版更新失败，请检查网络后重试</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">改版更新文件校验失败，可能下载不完整，请重试</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Retry">重试下载</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Progress">正在下载 {0}%</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Install">安装改版更新</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Desc.New">发现新的改版版本，发布于 {0}</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Desc.Latest">改版已是最新（发布于 {0}）</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.View">查看改版更新日志</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.Unavailable">没有可用的改版更新日志...</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.Title">改版更新说明</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.Empty">这个改版没有提供更新摘要。</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Checking">正在检查改版更新...</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.CheckFailed">无法获取改版更新信息，请检查网络连接</sys:String>
-     <sys:String x:Key="Setup.Update.OpenDownload">打开下载页</sys:String>
-     <sys:String x:Key="Setup.Update.Latest">已是最新版本</sys:String>
-     <sys:String x:Key="Setup.Update.MirrorChyanCdk.Get">获取 CDK</sys:String>
-diff --git a/PCL.Localization/Languages/zh-TW.axaml b/PCL.Localization/Languages/zh-TW.axaml
-index fa44840..3e40534 100644
---- a/PCL.Localization/Languages/zh-TW.axaml
-+++ b/PCL.Localization/Languages/zh-TW.axaml
-@@ -2561,15 +2561,19 @@
-     <sys:String x:Key="Setup.About.SpecialThanks.GoBlog">轉到部落格</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Bmclapi">提供 BMCLAPI 鏡像來源和 Forge 安裝工具，詳見 https://bmclapi.bangbang93.com</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Cloud">提供了 PCL CE 的相關雲服務</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Info.DeepSeek">協助完成本版本的改版工作</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.IconDesign">設計並製作了 PCL CE 的圖示</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.LinkModule">提供了連線模組</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcim">提供了 MCIM 社群資源鏡像來源和幫助庫圖床！</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Info.Mcmod">提供了模組名稱的中文翻譯和更多相關資訊！</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Info.Wocowzj">由 WOCOWZj 在 DeepSeek 協助下改版了本版本</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Bangbang93">bangbang93</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Name.DeepSeek">DeepSeek</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.EasyTier">EasyTier</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Emperormummy">Emperormummy</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Mcmod">MC 百科</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Pysio">Pysio @ Akaere Network</sys:String>
-+    <sys:String x:Key="Setup.About.SpecialThanks.Name.Wocowzj">WOCOWZj</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Yunmoan">雲默安 @ 至遠光輝</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.Name.Z0z0r4">z0z0r4</sys:String>
-     <sys:String x:Key="Setup.About.SpecialThanks.OpenMcmod">開啟百科</sys:String>
-@@ -3341,6 +3345,27 @@
-     <sys:String x:Key="Setup.Update.Error.NetworkFailed">無法取得最新版本資訊，請檢查網路連線</sys:String>
-     <sys:String x:Key="Setup.Update.Install">下載並安裝</sys:String>
-     <sys:String x:Key="Setup.Update.Flatpak">請透過 Flatpak 或軟體中心更新</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Title">改版更新</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.OpenReleases">查看全部改版發佈</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Retry">重試</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.CheckFailed.Hint">GitHub 介面可能被限流或網路不通，可點「重試」，或直接到發佈頁查看改版版本。</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Name">PCL CE · WOCOWZj 改版</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Zip">下載改版壓縮檔</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Page">開啟改版下載頁</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Exe">下載改版 exe</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">下載改版更新失敗，請檢查網路後重試</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">改版更新檔案校驗失敗，可能下載不完整，請重試</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Retry">重試下載</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Progress">正在下載 {0}%</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Download.Install">安裝改版更新</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Desc.New">發現新的改版版本，發佈於 {0}</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Desc.Latest">改版已是最新（發佈於 {0}）</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.View">查看改版更新日誌</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.Unavailable">沒有可用的改版更新日誌...</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.Title">改版更新說明</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Changelog.Empty">這個改版沒有提供更新摘要。</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.Checking">正在檢查改版更新...</sys:String>
-+    <sys:String x:Key="Setup.Update.Fork.CheckFailed">無法取得改版更新資訊，請檢查網路連線</sys:String>
-     <sys:String x:Key="Setup.Update.OpenDownload">開啟下載頁</sys:String>
-     <sys:String x:Key="Setup.Update.Latest">已是最新版本</sys:String>
-     <sys:String x:Key="Setup.Update.MirrorChyanCdk.Get">取得 CDK</sys:String>
