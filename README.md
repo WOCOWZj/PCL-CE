@@ -80,6 +80,13 @@ Linux / macOS 的打包流程见 `scripts/publish.sh`、`scripts/package-linux.s
 
 ---
 
+## 更新机制（本分支特有）
+
+- **官方自动更新已禁用**：官方更新会下载官方 exe 覆盖当前构建，导致改版内容丢失，因此本分支在 `UpdateManager` 层直接拦截，并在「软件更新」页隐藏官方更新卡片、禁用相关设置。
+- **改版更新可一键安装**：更新页的「改版更新」卡片会查询本仓库 release（自动忽略草稿与预发布），检测到新构建时点击即可下载单文件 exe，校验 SHA256 后调用内置自替换逻辑完成替换并重启。
+- **构建标签判定**：CI 构建时把发布标签（如 `v2.15.1-wocowzj.915f9f0`）编译进 `ForkBuildInfo.BuildTag`，因此同一上游版本号的不同改版构建之间也能正确提示更新。
+- **每周自动跟进并直接发布**：`sync-upstream` 工作流除合并上游、应用补丁外，会直接发布正式 release（不再只生成草稿），保证改版更新始终能拿到最新构建。
+
 ## 运行
 
 Release 里提供两种产物：
@@ -119,7 +126,7 @@ git merge upstream/dev
 
 1. 拉取上游 `PCL-Community/PCL-CE` 的 `dev`，合并进本仓库 `dev` 并推送；
 2. 在上游最新提交上重新应用 `patches/0001-fork-customization.patch`；
-3. 用 .NET 11 预览版 SDK 构建 win-x64，创建**草稿** release（tag 形如 `v2.15.1-wocowzj.<上游短哈希>`）。
+3. 用 .NET 11 预览版 SDK 构建 win-x64，并**直接发布** release（tag 形如 `v2.15.1-wocowzj.<上游短哈希>`），保证改版更新随时可用。
 
 - 合并冲突或补丁无法应用时，工作流会失败并自动开 issue 提醒手动处理；
 - 也可以在 Actions 页面手动触发（`workflow_dispatch`）；
