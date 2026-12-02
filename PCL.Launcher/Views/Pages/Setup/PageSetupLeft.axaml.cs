@@ -56,8 +56,7 @@ public partial class PageSetupLeft : MyPageLeft
         _isSynchronizing = true;
         try
         {
-            foreach (var (itemSub, item) in _items)
-                item.SetChecked(itemSub == subPage, false, false);
+            PageNavigationListBuilder.Select(_items, subPage);
         }
         finally
         {
@@ -177,7 +176,6 @@ public partial class PageSetupLeft : MyPageLeft
             if (page is IRefreshable refreshable)
                 refreshable.Refresh();
             PageSelected?.Invoke(subPage);
-            HintService.Show(Hints.Info(Lang.Text("Setup.Left.Refreshing"), false));
         }
         catch (Exception ex)
         {

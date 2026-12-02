@@ -9,6 +9,8 @@ using Avalonia.Threading;
 using PCL.Core.App.IoC;
 using PCL.Core.App.Localization;
 using PCL.Core.Logging;
+using PCL.Core.UI.Animation.Core;
+using PCL.Core.UI.Background;
 using PCL.Navigation;
 using PCL.UI;
 using PCL.UI.SystemIntegration;
@@ -28,6 +30,8 @@ public partial class MainWindow : Window
     private readonly ExtraButtonsPanel _extraButtons;
     private readonly TitleBar _titleBar;
     private bool _leftWidthUpdateQueued;
+    private bool _useSystemWindowChrome;
+    private double _titleBarLeadingInset;
 
     public MainWindow()
     {
@@ -49,7 +53,7 @@ public partial class MainWindow : Window
         _ = new KeyboardHandler(this, PageLeftHost);
         _ = new ExitFlow(this);
 
-        PageRouter.Attach(PageLeftHost, PageRightHost);
+        PageRouter.Attach(PageLeftHost, PageRightHost, PageWarmUpHost);
         PreloadLaunchPage();
         PageRouter.Navigated += OnNavigated;
         PageRouter.PageHostSwapped += OnPageHostSwapped;
@@ -94,6 +98,9 @@ public partial class MainWindow : Window
 
         var effects = new StartupEffects(this, _titleBar, _background, _extraButtons);
         Lifecycle.When(LifecycleState.WindowCreated, effects.Run);
+
+        DispatcherTimer.RunOnce(
+            PageRouter.WarmUpMainTabs, TimeSpan.FromMilliseconds(1200), DispatcherPriority.Background);
 
         try
         {
@@ -201,10 +208,43 @@ public partial class MainWindow : Window
         LauncherCommon.Dpi = (int)Math.Round(RenderScaling * 96d);
     }
 
+    // macOS 改用系统标题栏，把圆角，阴影等交给系统处理，PCL因为窗口本身不支持最大化，因此绿灯保持禁用
+    public void UseSystemWindowChrome()
+    {
+        _useSystemWindowChrome = true;
+        WindowDecorations = WindowDecorations.Full;
+        TransparencyLevelHint = [WindowTransparencyLevel.None];
+        CanMaximize = false;
+
+        ShadowHost.ShadowRadius = 0d;
+        ShadowHost.Color = Colors.Transparent;
+        ShadowHost.CornerRadius = default;
+        PanBack.Margin = default;
+        PanBack.CornerRadius = default;
+        PanBack.Clip = null;
+        Cursor = null;
+
+        _titleBar.UseSystemCaptionButtons();
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == WindowDecorationMarginProperty) ApplyExtendedTitleBarLayout(_titleBarLeadingInset);
+        };
+    }
+
+    public void ApplyExtendedTitleBarLayout(double leadingInset)
+    {
+        _titleBarLeadingInset = leadingInset;
+        var extended = ExtendClientAreaToDecorationsHint;
+        _titleBar.SetSystemTitleBarLayout(
+            extended ? WindowDecorationMargin.Top : null,
+            extended ? leadingInset : 0d);
+    }
+
     private void ApplyRoundedWindowClip()
     {
         PanBack.SizeChanged += (_, e) =>
         {
+            if (_useSystemWindowChrome) return;
             PanBack.Clip = new RectangleGeometry
             {
                 Rect = new Rect(e.NewSize),
@@ -216,7 +256,8 @@ public partial class MainWindow : Window
 
     private void OnResizePointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (!CanResize
+        if (_useSystemWindowChrome
+            || !CanResize
             || WindowState == WindowState.Maximized
             || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
             return;
@@ -228,6 +269,7 @@ public partial class MainWindow : Window
 
     private void OnResizePointerMoved(object? sender, PointerEventArgs e)
     {
+        if (_useSystemWindowChrome) return;
         Cursor = !CanResize || WindowState == WindowState.Maximized
             ? null
             : GetResizeEdge(e.GetPosition(this)) switch
@@ -294,13 +336,20 @@ public partial class MainWindow : Window
             true);
     }
 
-    private void OnClosed()
+    private async void OnClosed()
     {
         PageRouter.Navigated -= OnNavigated;
         PageRouter.PageHostSwapped -= OnPageHostSwapped;
         LocalizationService.LanguageChanged -= OnLanguageChangedForLeftWidth;
         BackgroundHost.Detach(_background);
-        _background.Remove();
+        try
+        {
+            await _background.RemoveAsync();
+        }
+        catch (Exception ex)
+        {
+            LogWrapper.Debug(ex, "UI", "释放主窗口背景失败");
+        }
     }
 
     private void ApplyWindowIcon()
