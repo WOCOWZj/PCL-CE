@@ -183,7 +183,9 @@ public partial class PageSetupUpdateViewModel : ViewModelBase
                 ShowForkUpdateBadge = false;
                 ForkNameText = Lang.Text("Setup.Update.Fork.Name");
                 ForkDescText = Lang.Text("Setup.Update.Fork.CheckFailed");
-                ForkChangelogText = Lang.Text("Setup.Update.Fork.CheckFailed.Hint");
+                ForkChangelogText = ForkUpdateService.LastFailureReason == "rate-limited"
+                    ? Lang.Text("Setup.Update.Fork.CheckFailed.RateLimit")
+                    : Lang.Text("Setup.Update.Fork.CheckFailed.Hint");
                 ForkDownloadText = Lang.Text("Setup.Update.Fork.Download.Page");
                 ForkDownloadEnabled = true;
                 ForkChangelogEnabled = false;

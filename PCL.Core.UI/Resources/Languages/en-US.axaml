@@ -3418,6 +3418,7 @@
     <sys:String x:Key="Setup.Update.Fork.OpenReleases">View all fork releases</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Retry">Retry</sys:String>
     <sys:String x:Key="Setup.Update.Fork.CheckFailed.Hint">The GitHub API may be rate-limited or unreachable. Try again, or open the releases page directly.</sys:String>
+    <sys:String x:Key="Setup.Update.Fork.CheckFailed.RateLimit">GitHub API rate limit reached (60 anonymous requests per hour). Retry later, or open the releases page directly.</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Name">PCL CE · WOCOWZj Fork</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Download.Zip">Download fork zip</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Download.Page">Open fork download page</sys:String>

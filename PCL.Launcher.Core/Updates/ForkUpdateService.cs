@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
+using PCL.Core.IO.Net.Http;
 using PCL.Core.Logging;
 using PCL.Network;
 
@@ -39,6 +41,17 @@ public static class ForkUpdateService
     private const string ReleasesPageUrl =
         "https://github.com/" + Owner + "/" + Repository + "/releases";
 
+    /// <summary>
+    /// 发布 Atom 订阅。GitHub 的 API 对匿名请求限制为每小时 60 次（共享出口 IP 时极易触发 403），
+    /// 而 github.com 本身的订阅不受该限制，因此作为 API 失败时的回退数据源。
+    /// </summary>
+    private const string ReleasesAtomUrl =
+        "https://github.com/" + Owner + "/" + Repository + "/releases.atom";
+
+    /// <summary>改版产物的固定文件名，用于从 tag 推导下载地址。</summary>
+    private const string ExeAssetName = "PCL2_CE_Release_win-x64.exe";
+    private const string ZipAssetName = "PCL2_CE_Release_win-x64.zip";
+
     /// <summary>发布页地址，供「打开全部发布」使用。</summary>
     public static string AllReleasesUrl => ReleasesPageUrl;
 
@@ -46,7 +59,31 @@ public static class ForkUpdateService
     /// 获取本 fork 最新的正式发布（忽略草稿与预发布）。
     /// 网络失败、限流或返回结构异常时返回 <c>null</c>。
     /// </summary>
+    /// <summary>最近一次检查失败的原因，供界面显示；成功时为 <c>null</c>。</summary>
+    public static string? LastFailureReason { get; private set; }
+
     public static async Task<ForkReleaseInfo?> GetLatestReleaseAsync()
+    {
+        var fromApi = await TryGetFromApiAsync().ConfigureAwait(false);
+        if (fromApi is not null)
+        {
+            LastFailureReason = null;
+            return fromApi;
+        }
+
+        // API 失败（常见原因：匿名限额 403、网络抖动）时回退到 Atom 订阅。
+        var fromAtom = await TryGetFromAtomAsync().ConfigureAwait(false);
+        if (fromAtom is not null)
+        {
+            LogWrapper.Warn("ForkUpdate", "GitHub API 不可用，已回退到 Releases Atom 订阅获取版本信息");
+            LastFailureReason = null;
+            return fromAtom;
+        }
+
+        return null;
+    }
+
+    private static async Task<ForkReleaseInfo?> TryGetFromApiAsync()
     {
         try
         {
@@ -98,7 +135,90 @@ public static class ForkUpdateService
         }
         catch (Exception ex)
         {
-            LogWrapper.Warn(ex, "ForkUpdate", "获取改版更新信息失败");
+            LastFailureReason = ex is HttpResponseException
+                { Response: { StatusCode: System.Net.HttpStatusCode.Forbidden } }
+                ? "rate-limited"
+                : "network";
+            LogWrapper.Warn(ex, "ForkUpdate", "通过 GitHub API 获取改版更新信息失败");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 通过 Releases Atom 订阅获取最新发布。订阅只包含已发布的版本，且不受 API 限额影响；
+    /// 缺点是拿不到资产直链与摘要，因此下载地址按固定文件名 + tag 推导。
+    /// </summary>
+    private static async Task<ForkReleaseInfo?> TryGetFromAtomAsync()
+    {
+        try
+        {
+            var xml = await Requester
+                .FetchStringAsync(
+                    ReleasesAtomUrl,
+                    new RequestParam
+                    {
+                        Accept = "application/atom+xml",
+                        UseBrowserUserAgent = true,
+                        Timeout = 15000,
+                        Retries = 2
+                    })
+                .ConfigureAwait(false);
+
+            if (string.IsNullOrWhiteSpace(xml)) return null;
+
+            var document = XDocument.Parse(xml);
+            var ns = document.Root?.Name.Namespace ?? XNamespace.None;
+
+            // 订阅里的条目并不按发布时间排序（实测较旧的发布可能排在前面），
+            // 因此这里取 updated 最大的那一条，而不是简单地取第一条。
+            var entry = document.Root?
+                .Elements(ns + "entry")
+                .Select(e => new
+                {
+                    Element = e,
+                    Updated = DateTimeOffset.TryParse(
+                        e.Element(ns + "updated")?.Value,
+                        out var parsed)
+                        ? parsed
+                        : DateTimeOffset.MinValue
+                })
+                .OrderByDescending(x => x.Updated)
+                .Select(x => x.Element)
+                .FirstOrDefault();
+            if (entry is null) return null;
+
+            // <id>tag:github.com,2008:Repository/123456789/v2.15.1-wocowzj.xxxx</id>
+            var id = entry.Element(ns + "id")?.Value;
+            var tag = id?.Split('/').LastOrDefault()?.Trim();
+            if (string.IsNullOrWhiteSpace(tag)) return null;
+
+            var publishedAt = DateTimeOffset.TryParse(
+                entry.Element(ns + "updated")?.Value,
+                out var parsedAt)
+                ? parsedAt
+                : DateTimeOffset.MinValue;
+
+            var htmlUrl = entry.Elements(ns + "link")
+                              .FirstOrDefault(link => (string?)link.Attribute("rel") == "alternate")
+                              ?.Attribute("href")?.Value
+                          ?? $"{ReleasesPageUrl}/tag/{tag}";
+
+            var downloadBase = $"{ReleasesPageUrl}/download/{tag}";
+
+            return new ForkReleaseInfo(
+                tag,
+                entry.Element(ns + "title")?.Value ?? tag,
+                string.Empty,
+                publishedAt,
+                htmlUrl,
+                $"{downloadBase}/{ExeAssetName}",
+                $"{downloadBase}/{ZipAssetName}",
+                null);
+        }
+        catch (Exception ex)
+        {
+            LastFailureReason ??= "network";
+            LogWrapper.Warn(ex, "ForkUpdate", "通过 Releases Atom 订阅获取改版更新信息失败");
             return null;
         }
     }

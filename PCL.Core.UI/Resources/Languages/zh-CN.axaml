@@ -3418,6 +3418,7 @@
     <sys:String x:Key="Setup.Update.Fork.OpenReleases">查看全部改版发布</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Retry">重试</sys:String>
     <sys:String x:Key="Setup.Update.Fork.CheckFailed.Hint">GitHub 接口可能被限流或网络不通，可点「重试」，或直接到发布页查看改版版本。</sys:String>
+    <sys:String x:Key="Setup.Update.Fork.CheckFailed.RateLimit">GitHub 接口已被限流（匿名请求每小时 60 次），可点「重试」稍后再试，或直接到发布页查看。</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Name">PCL CE · WOCOWZj 改版</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Download.Zip">下载改版压缩包</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Download.Page">打开改版下载页</sys:String>
