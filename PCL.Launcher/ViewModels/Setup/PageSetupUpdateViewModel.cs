@@ -5,8 +5,10 @@ using PCL.Core.UI.Dialogs;
 using PCL.Core.UI.Hints;
 using PCL.Core.Utils;
 using PCL.Core.Utils.OS;
+using PCL.Core.IO;
 using PCL.Core.ViewModel;
 using PCL.Launcher.Core.Updates;
+using PCL.Network;
 using PCL.Text;
 
 namespace PCL;
@@ -110,6 +112,15 @@ public partial class PageSetupUpdateViewModel : ViewModelBase
                 UpdateButtonState.OpenDownload => Lang.Text("Setup.Update.OpenDownload"),
                 _ => Lang.Text("Setup.Update.Install")
             };
+
+    /// <summary>本 fork 固定禁用官方自动更新，避免改版被官方版本覆盖。</summary>
+    public static bool OfficialUpdateDisabled => ForkBuildInfo.DisableOfficialUpdate;
+
+    /// <summary>官方更新设置项是否可用。</summary>
+    public static bool OfficialSettingsEnabled => !ForkBuildInfo.DisableOfficialUpdate;
+
+    /// <summary>改版更新：正在下载并准备安装。</summary>
+    [ObservableProperty] public partial bool ForkInstalling { get; set; }
 
     /// <summary>Flatpak 包由软件中心更新，不能展示假的安装入口。</summary>
     public static bool IsFlatpak =>
@@ -261,6 +272,88 @@ public partial class PageSetupUpdateViewModel : ViewModelBase
         }
     }
 
+    /// <summary>
+    /// 下载改版单文件 exe，写入内置自替换约定的路径，然后交给 UpdateManager 完成替换并重启。
+    /// 复用上游成熟的自替换逻辑（新 exe 以 update 参数启动），避免自己写文件搬运。
+    /// </summary>
+    public async Task StartForkUpdateAsync()
+    {
+        if (ForkInstalling) return;
+
+        var release = _forkRelease;
+        if (release?.ExeUrl is null)
+        {
+            OpenForkDownload();
+            return;
+        }
+
+        ForkInstalling = true;
+        ForkDownloadEnabled = false;
+        var targetPath = Path.Combine(
+            LauncherPaths.ExecutableDirectory,
+            "PCL",
+            "Plain Craft Launcher Community Edition.exe");
+
+        try
+        {
+            var targetDir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(targetDir)) Directory.CreateDirectory(targetDir);
+
+            var tracked = new DownloadFile(
+                [release.ExeUrl],
+                targetPath,
+                useBrowserUserAgent: true);
+
+            SetForkProgressText(0);
+            var downloadTask = FileDownloader.DownloadAsync(
+                release.ExeUrl,
+                targetPath,
+                useBrowserUserAgent: true,
+                trackedFile: tracked);
+
+            while (!downloadTask.IsCompleted)
+            {
+                SetForkProgressText(tracked.Progress);
+                await Task.Delay(150);
+            }
+
+            await downloadTask;
+            SetForkProgressText(1);
+
+            if (!string.IsNullOrWhiteSpace(release.ExeDigest))
+            {
+                var actual = (Files.GetFileSha256(targetPath) ?? string.Empty).ToLowerInvariant();
+                if (actual != release.ExeDigest)
+                    throw new InvalidOperationException(
+                        Lang.Text("Setup.Update.Fork.Error.HashMismatch"));
+            }
+
+            LauncherCommon.Log($"[ForkUpdate] 改版更新已下载：{release.Tag}");
+            UpdateManager.UpdateRestart(true);
+        }
+        catch (Exception ex)
+        {
+            LauncherCommon.Log(
+                ex,
+                "下载改版更新失败",
+                LauncherLogLevel.Feedback,
+                userSummary: Lang.Text("Setup.Update.Fork.Error.DownloadFailed"));
+            ForkDownloadText = Lang.Text("Setup.Update.Fork.Download.Retry");
+            ForkDownloadEnabled = true;
+        }
+        finally
+        {
+            ForkInstalling = false;
+            if (ForkDownloadEnabled) ForkDownloadText = Lang.Text("Setup.Update.Fork.Download.Install");
+        }
+    }
+
+    private void SetForkProgressText(double progress)
+    {
+        LauncherCommon.RunInUi(() =>
+            ForkDownloadText = Lang.Text("Setup.Update.Fork.Download.Progress",
+                Math.Clamp(progress * 100, 0, 100).ToString("F0")));
+    }
     /// <summary>查看改版发布说明。</summary>
     public async Task ShowForkChangelogAsync()
     {
@@ -310,6 +403,14 @@ public partial class PageSetupUpdateViewModel : ViewModelBase
 
     public async Task CheckUpdateAsync()
     {
+        if (ForkBuildInfo.DisableOfficialUpdate)
+        {
+            // 官方更新会把本改版覆盖成官方版本，这里直接跳过，改由「改版更新」卡片负责。
+            ShowUpdateCard = false;
+            ShowCheckCard = false;
+            return;
+        }
+
         if (_checking) return;
         _checking = true;
         ShowUpdateCard = false;

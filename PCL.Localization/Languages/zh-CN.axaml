@@ -3278,6 +3278,11 @@
     <sys:String x:Key="Setup.Update.Fork.Download.Zip">下载改版压缩包</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Download.Page">打开改版下载页</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Download.Exe">下载改版 exe</sys:String>
+    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">下载改版更新失败，请检查网络后重试</sys:String>
+    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">改版更新文件校验失败，可能下载不完整，请重试</sys:String>
+    <sys:String x:Key="Setup.Update.Fork.Download.Retry">重试下载</sys:String>
+    <sys:String x:Key="Setup.Update.Fork.Download.Progress">正在下载 {0}%</sys:String>
+    <sys:String x:Key="Setup.Update.Fork.Download.Install">安装改版更新</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Desc.New">发现新的改版版本，发布于 {0}</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Desc.Latest">改版已是最新（发布于 {0}）</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Changelog.View">查看改版更新日志</sys:String>

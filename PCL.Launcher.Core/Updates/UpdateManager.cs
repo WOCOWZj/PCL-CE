@@ -12,6 +12,13 @@ public static class UpdateManager
 {
     public static bool isUpdateWaitingRestart;
 
+    /// <summary>
+    /// 本改版禁用官方更新入口：官方更新会下载官方 exe 并覆盖当前构建，
+    /// 导致去区域限制、关于页署名、改版更新卡片全部丢失。更新统一走「改版更新」。
+    /// </summary>
+    private static bool _OfficialUpdateDisabled =>
+        PCL.Launcher.Core.Updates.ForkBuildInfo.DisableOfficialUpdate;
+
     public static UpdatesWrapperModel remoteServer = new(
         new List<IUpdateSource>
         {
@@ -100,6 +107,12 @@ public static class UpdateManager
         string? receivedKey = null,
         bool forceValidated = false)
     {
+        if (_OfficialUpdateDisabled)
+        {
+            LauncherCommon.Log("[Update] 已禁用官方更新（本版本为改版构建），改由「改版更新」处理");
+            return;
+        }
+
         if (!SupportsInAppUpdate && type != UpdateEnums.UpdateType.PromptOnly)
         {
             LauncherCommon.Log("[Update] 当前平台不支持应用内安装，已改为手动下载");
@@ -333,6 +346,12 @@ public static class UpdateManager
 
     private static void ScheduleBasedOnConfig()
     {
+        if (_OfficialUpdateDisabled)
+        {
+            LauncherCommon.Log("[Update] 已禁用官方自动更新检查（本版本为改版构建）");
+            return;
+        }
+
         if (!SupportsInAppUpdate)
         {
             if (Config.Update.UpdateMode == LauncherAutoUpdateBehavior.Disable)

@@ -3278,6 +3278,11 @@
     <sys:String x:Key="Setup.Update.Fork.Download.Zip">Download fork zip</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Download.Page">Open fork download page</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Download.Exe">Download fork exe</sys:String>
+    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">Failed to download the fork update. Check your network and retry.</sys:String>
+    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">Fork update failed hash verification; the download may be incomplete. Please retry.</sys:String>
+    <sys:String x:Key="Setup.Update.Fork.Download.Retry">Retry download</sys:String>
+    <sys:String x:Key="Setup.Update.Fork.Download.Progress">Downloading {0}%</sys:String>
+    <sys:String x:Key="Setup.Update.Fork.Download.Install">Install fork update</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Desc.New">A new fork build is available, published {0}</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Desc.Latest">Fork build is up to date (published {0})</sys:String>
     <sys:String x:Key="Setup.Update.Fork.Changelog.View">View fork changelog</sys:String>

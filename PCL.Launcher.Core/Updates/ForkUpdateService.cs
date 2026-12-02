@@ -5,13 +5,14 @@ using PCL.Network;
 namespace PCL.Launcher.Core.Updates;
 
 /// <summary>本 fork（WOCOWZj 改版）的发布信息。</summary>
-/// <param name="Tag">发布标签，例如 <c>v2.15.1-wocowzj.1</c>。</param>
+/// <param name="Tag">发布标签，例如 <c>v2.15.1-wocowzj.915f9f0</c>。</param>
 /// <param name="Name">发布标题。</param>
 /// <param name="Body">发布说明（Markdown）。</param>
 /// <param name="PublishedAt">发布时间（UTC）。</param>
 /// <param name="HtmlUrl">发布页地址。</param>
 /// <param name="ExeUrl">单文件自包含版下载地址，没有时为 <c>null</c>。</param>
 /// <param name="ZipUrl">框架依赖版压缩包下载地址，没有时为 <c>null</c>。</param>
+/// <param name="ExeDigest">单文件 exe 的 sha256（小写十六进制），GitHub 未提供时为 <c>null</c>。</param>
 public sealed record ForkReleaseInfo(
     string Tag,
     string Name,
@@ -19,12 +20,13 @@ public sealed record ForkReleaseInfo(
     DateTimeOffset PublishedAt,
     string HtmlUrl,
     string? ExeUrl,
-    string? ZipUrl);
+    string? ZipUrl,
+    string? ExeDigest);
 
 /// <summary>
 /// 检查本 fork 的 GitHub Releases，用于在上游更新检查之外额外提示「改版」的新版本。
-/// 只读取公开 API，不需要凭据；失败时返回 <c>null</c> 而不是抛异常，
-/// 以免改版更新检查失败影响上游更新检查。
+/// 只读取公开 API，不需要凭据；失败时返回 <c>null</c> 而不是抛异常。
+/// 草稿与预发布一律忽略，避免用户装到未经发布的构建。
 /// </summary>
 public static class ForkUpdateService
 {
@@ -84,8 +86,9 @@ public static class ForkUpdateService
                     release["body"]?.ToString() ?? string.Empty,
                     publishedAt,
                     release["html_url"]?.ToString() ?? ReleasesPageUrl,
-                    _FindAssetUrl(release, ".exe"),
-                    _FindAssetUrl(release, ".zip"));
+                    FindAssetUrl(release, ".exe"),
+                    FindAssetUrl(release, ".zip"),
+                    FindAssetDigest(release, ".exe"));
 
                 if (latest is null || info.PublishedAt > latest.PublishedAt)
                     latest = info;
@@ -101,8 +104,7 @@ public static class ForkUpdateService
     }
 
     /// <summary>
-    /// 抽取版本号本身：<c>v2.15.1-wocowzj.1</c> → <c>2.15.1</c>，
-    /// <c>v2.15.1-wocowzj.6300bfe</c> → <c>2.15.1</c>。
+    /// 抽取版本号本身：<c>v2.15.1-wocowzj.1</c> → <c>2.15.1</c>。
     /// </summary>
     public static string ParseVersion(string tag)
     {
@@ -113,22 +115,32 @@ public static class ForkUpdateService
     }
 
     /// <summary>
-    /// 判断是否有比 <paramref name="currentVersion" /> 更新的改版发布。
-    /// 版本相同时按「发布时间晚于安装时间」判定，即同版本重新构建过也算更新。
+    /// 判断远端 release 是否比当前运行的构建更新。
+    /// <para>
+    /// 优先按「构建标签」判定：CI 构建会把发布标签编译进 <see cref="ForkBuildInfo.BuildTag" />，
+    /// 只要标签不同就说明远端是另一份更新后的构建（同一上游版本号也能区分）。
+    /// </para>
+    /// <para>
+    /// 本地自编译版本没有标签，退回按版本号比较；版本号相同则要求知道安装时间才提示更新。
+    /// </para>
     /// </summary>
     public static bool IsUpdateAvailable(
         ForkReleaseInfo release,
         string? currentVersion,
         DateTimeOffset? installedAt)
     {
+        if (ForkBuildInfo.HasBuildTag)
+            return !string.Equals(
+                ForkBuildInfo.BuildTag.Trim(),
+                release.Tag.Trim(),
+                StringComparison.OrdinalIgnoreCase);
+
         if (string.IsNullOrWhiteSpace(currentVersion)) return true;
 
         var comparison = CompareVersions(ParseVersion(release.Tag), currentVersion);
         if (comparison > 0) return true;
         if (comparison < 0) return false;
 
-        // 版本号相同：只有明确知道安装时间、且发布更晚时才提示，
-        // 避免用户在用本地自编译版本时被反复提示「有更新」。
         return installedAt is { } installed && release.PublishedAt > installed.AddMinutes(1);
     }
 
@@ -147,7 +159,7 @@ public static class ForkUpdateService
         return 0;
     }
 
-    private static string? _FindAssetUrl(JsonObject release, string extension)
+    private static string? FindAssetUrl(JsonObject release, string extension)
     {
         if (release["assets"] is not JsonArray assets) return null;
         foreach (var asset in assets)
@@ -157,6 +169,24 @@ public static class ForkUpdateService
             if (name?.EndsWith(extension, StringComparison.OrdinalIgnoreCase) != true) continue;
             var url = item["browser_download_url"]?.ToString();
             if (!string.IsNullOrWhiteSpace(url)) return url;
+        }
+
+        return null;
+    }
+
+    private static string? FindAssetDigest(JsonObject release, string extension)
+    {
+        if (release["assets"] is not JsonArray assets) return null;
+        foreach (var asset in assets)
+        {
+            if (asset is not JsonObject item) continue;
+            var name = item["name"]?.ToString();
+            if (name?.EndsWith(extension, StringComparison.OrdinalIgnoreCase) != true) continue;
+            var digest = item["digest"]?.ToString();
+            if (string.IsNullOrWhiteSpace(digest)) return null;
+            return digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
+                ? digest[7..].Trim().ToLowerInvariant()
+                : digest.Trim().ToLowerInvariant();
         }
 
         return null;

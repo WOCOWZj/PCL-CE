@@ -32,7 +32,7 @@ public partial class PageSetupUpdate : MyPageRight
         BtnChangelog.Click += (_, _) => PageSetupUpdateViewModel.OpenReleasesPage();
         BtnChangelogDetail.Click += async (_, _) => await ViewModel.ShowChangelogAsync();
         BtnUpdate.Click += async (_, _) => await ViewModel.StartUpdateAsync();
-        BtnForkDownload.Click += (_, _) => ViewModel.OpenForkDownload();
+        BtnForkDownload.Click += async (_, _) => await ViewModel.StartForkUpdateAsync();
         BtnForkRetry.Click += async (_, _) => await ViewModel.CheckForkUpdateAsync();
         BtnForkChangelogDetail.Click += async (_, _) => await ViewModel.ShowForkChangelogAsync();
         BtnForkReleases.Click += (_, _) =>

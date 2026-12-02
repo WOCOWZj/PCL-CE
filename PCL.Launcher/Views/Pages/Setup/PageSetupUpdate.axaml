@@ -12,7 +12,8 @@
         <StackPanel Margin="25,25,25,10">
             <ui:MyCard>
                 <StackPanel Margin="20,15,20,15">
-                    <Grid RowDefinitions="28,7,28,7,28">
+                    <Grid RowDefinitions="28,7,28,7,28"
+                          IsEnabled="{Binding OfficialSettingsEnabled}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"
                                               SharedSizeGroup="Name" />

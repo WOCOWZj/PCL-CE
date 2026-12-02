@@ -101,6 +101,7 @@ index 1440e9d..8c2bb82 100644
      {
          ArgumentNullException.ThrowIfNull(signals);
  
+warning: in the working copy of 'PCL.Launcher.Core/Updates/ForkUpdateService.cs', LF will be replaced by CRLF the next time Git touches it
 -        // 仅在“时区为中国大陆”且“设备地区为中国大陆”时启用限制。
 -        // 设备地区取系统“国家或地区”设置，而不是 OOBE 时写入的设备安装地区。
 -        // 任一项无法确认或不为中国大陆，均不限制。
@@ -172,10 +173,10 @@ index 6fdcfd7..2f7f36a 100644
      public static void ThrowIfRestricted(string feature)
 diff --git a/PCL.Launcher.Core/Updates/ForkUpdateService.cs b/PCL.Launcher.Core/Updates/ForkUpdateService.cs
 new file mode 100644
-index 0000000..27d1397
+index 0000000..7b9f0a7
 --- /dev/null
 +++ b/PCL.Launcher.Core/Updates/ForkUpdateService.cs
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,194 @@
 +using System.Text.Json.Nodes;
 +using PCL.Core.Logging;
 +using PCL.Network;
@@ -183,13 +184,14 @@ index 0000000..27d1397
 +namespace PCL.Launcher.Core.Updates;
 +
 +/// <summary>本 fork（WOCOWZj 改版）的发布信息。</summary>
-+/// <param name="Tag">发布标签，例如 <c>v2.15.1-wocowzj.1</c>。</param>
++/// <param name="Tag">发布标签，例如 <c>v2.15.1-wocowzj.915f9f0</c>。</param>
 +/// <param name="Name">发布标题。</param>
 +/// <param name="Body">发布说明（Markdown）。</param>
 +/// <param name="PublishedAt">发布时间（UTC）。</param>
 +/// <param name="HtmlUrl">发布页地址。</param>
 +/// <param name="ExeUrl">单文件自包含版下载地址，没有时为 <c>null</c>。</param>
 +/// <param name="ZipUrl">框架依赖版压缩包下载地址，没有时为 <c>null</c>。</param>
++/// <param name="ExeDigest">单文件 exe 的 sha256（小写十六进制），GitHub 未提供时为 <c>null</c>。</param>
 +public sealed record ForkReleaseInfo(
 +    string Tag,
 +    string Name,
@@ -197,12 +199,13 @@ index 0000000..27d1397
 +    DateTimeOffset PublishedAt,
 +    string HtmlUrl,
 +    string? ExeUrl,
-+    string? ZipUrl);
++    string? ZipUrl,
++    string? ExeDigest);
 +
 +/// <summary>
 +/// 检查本 fork 的 GitHub Releases，用于在上游更新检查之外额外提示「改版」的新版本。
-+/// 只读取公开 API，不需要凭据；失败时返回 <c>null</c> 而不是抛异常，
-+/// 以免改版更新检查失败影响上游更新检查。
++/// 只读取公开 API，不需要凭据；失败时返回 <c>null</c> 而不是抛异常。
++/// 草稿与预发布一律忽略，避免用户装到未经发布的构建。
 +/// </summary>
 +public static class ForkUpdateService
 +{
@@ -262,8 +265,9 @@ index 0000000..27d1397
 +                    release["body"]?.ToString() ?? string.Empty,
 +                    publishedAt,
 +                    release["html_url"]?.ToString() ?? ReleasesPageUrl,
-+                    _FindAssetUrl(release, ".exe"),
-+                    _FindAssetUrl(release, ".zip"));
++                    FindAssetUrl(release, ".exe"),
++                    FindAssetUrl(release, ".zip"),
++                    FindAssetDigest(release, ".exe"));
 +
 +                if (latest is null || info.PublishedAt > latest.PublishedAt)
 +                    latest = info;
@@ -279,8 +283,7 @@ index 0000000..27d1397
 +    }
 +
 +    /// <summary>
-+    /// 抽取版本号本身：<c>v2.15.1-wocowzj.1</c> → <c>2.15.1</c>，
-+    /// <c>v2.15.1-wocowzj.6300bfe</c> → <c>2.15.1</c>。
++    /// 抽取版本号本身：<c>v2.15.1-wocowzj.1</c> → <c>2.15.1</c>。
 +    /// </summary>
 +    public static string ParseVersion(string tag)
 +    {
@@ -291,22 +294,32 @@ index 0000000..27d1397
 +    }
 +
 +    /// <summary>
-+    /// 判断是否有比 <paramref name="currentVersion" /> 更新的改版发布。
-+    /// 版本相同时按「发布时间晚于安装时间」判定，即同版本重新构建过也算更新。
++    /// 判断远端 release 是否比当前运行的构建更新。
++    /// <para>
++    /// 优先按「构建标签」判定：CI 构建会把发布标签编译进 <see cref="ForkBuildInfo.BuildTag" />，
++    /// 只要标签不同就说明远端是另一份更新后的构建（同一上游版本号也能区分）。
++    /// </para>
++    /// <para>
++    /// 本地自编译版本没有标签，退回按版本号比较；版本号相同则要求知道安装时间才提示更新。
++    /// </para>
 +    /// </summary>
 +    public static bool IsUpdateAvailable(
 +        ForkReleaseInfo release,
 +        string? currentVersion,
 +        DateTimeOffset? installedAt)
 +    {
++        if (ForkBuildInfo.HasBuildTag)
++            return !string.Equals(
++                ForkBuildInfo.BuildTag.Trim(),
++                release.Tag.Trim(),
++                StringComparison.OrdinalIgnoreCase);
++
 +        if (string.IsNullOrWhiteSpace(currentVersion)) return true;
 +
 +        var comparison = CompareVersions(ParseVersion(release.Tag), currentVersion);
 +        if (comparison > 0) return true;
 +        if (comparison < 0) return false;
 +
-+        // 版本号相同：只有明确知道安装时间、且发布更晚时才提示，
-+        // 避免用户在用本地自编译版本时被反复提示「有更新」。
 +        return installedAt is { } installed && release.PublishedAt > installed.AddMinutes(1);
 +    }
 +
@@ -325,7 +338,7 @@ index 0000000..27d1397
 +        return 0;
 +    }
 +
-+    private static string? _FindAssetUrl(JsonObject release, string extension)
++    private static string? FindAssetUrl(JsonObject release, string extension)
 +    {
 +        if (release["assets"] is not JsonArray assets) return null;
 +        foreach (var asset in assets)
@@ -339,20 +352,94 @@ index 0000000..27d1397
 +
 +        return null;
 +    }
++
++    private static string? FindAssetDigest(JsonObject release, string extension)
++    {
++        if (release["assets"] is not JsonArray assets) return null;
++        foreach (var asset in assets)
++        {
++            if (asset is not JsonObject item) continue;
++            var name = item["name"]?.ToString();
++            if (name?.EndsWith(extension, StringComparison.OrdinalIgnoreCase) != true) continue;
++            var digest = item["digest"]?.ToString();
++            if (string.IsNullOrWhiteSpace(digest)) return null;
++            return digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
++                ? digest[7..].Trim().ToLowerInvariant()
++                : digest.Trim().ToLowerInvariant();
++        }
++
++        return null;
++    }
 +}
+diff --git a/PCL.Launcher.Core/Updates/UpdateManager.cs b/PCL.Launcher.Core/Updates/UpdateManager.cs
+index ea2ab82..ed2272f 100644
+--- a/PCL.Launcher.Core/Updates/UpdateManager.cs
++++ b/PCL.Launcher.Core/Updates/UpdateManager.cs
+@@ -12,6 +12,13 @@ public static class UpdateManager
+ {
+     public static bool isUpdateWaitingRestart;
+ 
++    /// <summary>
++    /// 本改版禁用官方更新入口：官方更新会下载官方 exe 并覆盖当前构建，
++    /// 导致去区域限制、关于页署名、改版更新卡片全部丢失。更新统一走「改版更新」。
++    /// </summary>
++    private static bool _OfficialUpdateDisabled =>
++        PCL.Launcher.Core.Updates.ForkBuildInfo.DisableOfficialUpdate;
++
+     public static UpdatesWrapperModel remoteServer = new(
+         new List<IUpdateSource>
+         {
+@@ -28,7 +35,7 @@ public static class UpdateManager
+                 "GitHub")
+         });
+ 
+-    public static Loading.LoaderCombo<JsonObject>? updateLoader;
++    public static Loading.LoaderCombo<JsonObject> updateLoader;
+ 
+     public static Loading.LoaderTask<int, int> serverLoader =
+         new(
+@@ -100,6 +107,12 @@ public static class UpdateManager
+         string? receivedKey = null,
+         bool forceValidated = false)
+     {
++        if (_OfficialUpdateDisabled)
++        {
++            LauncherCommon.Log("[Update] 已禁用官方更新（本版本为改版构建），改由「改版更新」处理");
++            return;
++        }
++
+         if (!SupportsInAppUpdate && type != UpdateEnums.UpdateType.PromptOnly)
+         {
+             LauncherCommon.Log("[Update] 当前平台不支持应用内安装，已改为手动下载");
+@@ -333,6 +346,12 @@ public static class UpdateManager
+ 
+     private static void ScheduleBasedOnConfig()
+     {
++        if (_OfficialUpdateDisabled)
++        {
++            LauncherCommon.Log("[Update] 已禁用官方自动更新检查（本版本为改版构建）");
++            return;
++        }
++
+         if (!SupportsInAppUpdate)
+         {
+             if (Config.Update.UpdateMode == LauncherAutoUpdateBehavior.Disable)
 diff --git a/PCL.Launcher/ViewModels/Setup/PageSetupUpdateViewModel.cs b/PCL.Launcher/ViewModels/Setup/PageSetupUpdateViewModel.cs
-index 6bbcc87..62020f7 100644
+index 6bbcc87..587f2d8 100644
 --- a/PCL.Launcher/ViewModels/Setup/PageSetupUpdateViewModel.cs
 +++ b/PCL.Launcher/ViewModels/Setup/PageSetupUpdateViewModel.cs
-@@ -6,6 +6,7 @@ using PCL.Core.UI.Hints;
+@@ -5,7 +5,10 @@ using PCL.Core.UI.Dialogs;
+ using PCL.Core.UI.Hints;
  using PCL.Core.Utils;
  using PCL.Core.Utils.OS;
++using PCL.Core.IO;
  using PCL.Core.ViewModel;
 +using PCL.Launcher.Core.Updates;
++using PCL.Network;
  using PCL.Text;
  
  namespace PCL;
-@@ -28,6 +29,10 @@ public partial class PageSetupUpdateViewModel : ViewModelBase
+@@ -28,6 +31,10 @@ public partial class PageSetupUpdateViewModel : ViewModelBase
  
      private double _updateProgress;
  
@@ -363,7 +450,7 @@ index 6bbcc87..62020f7 100644
      [ObservableProperty] public partial bool ChangelogDetailEnabled { get; set; } = true;
  
      [ObservableProperty] public partial bool ChannelEnabled { get; set; } = true;
-@@ -36,6 +41,36 @@ public partial class PageSetupUpdateViewModel : ViewModelBase
+@@ -36,6 +43,36 @@ public partial class PageSetupUpdateViewModel : ViewModelBase
  
      [ObservableProperty] public partial string CurrentVersionText { get; set; } = string.Empty;
  
@@ -400,7 +487,23 @@ index 6bbcc87..62020f7 100644
      [ObservableProperty]
      public partial string MirrorChyanKey { get; set; } = Config.Update.MirrorChyanKey;
  
-@@ -105,12 +140,174 @@ public partial class PageSetupUpdateViewModel : ViewModelBase
+@@ -76,6 +113,15 @@ public partial class PageSetupUpdateViewModel : ViewModelBase
+                 _ => Lang.Text("Setup.Update.Install")
+             };
+ 
++    /// <summary>本 fork 固定禁用官方自动更新，避免改版被官方版本覆盖。</summary>
++    public static bool OfficialUpdateDisabled => ForkBuildInfo.DisableOfficialUpdate;
++
++    /// <summary>官方更新设置项是否可用。</summary>
++    public static bool OfficialSettingsEnabled => !ForkBuildInfo.DisableOfficialUpdate;
++
++    /// <summary>改版更新：正在下载并准备安装。</summary>
++    [ObservableProperty] public partial bool ForkInstalling { get; set; }
++
+     /// <summary>Flatpak 包由软件中心更新，不能展示假的安装入口。</summary>
+     public static bool IsFlatpak =>
+         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FLATPAK_ID"));
+@@ -105,14 +151,266 @@ public partial class PageSetupUpdateViewModel : ViewModelBase
      public void Reload()
      {
          CurrentVersionText = "PCL CE " + VersionNameFormat(LauncherCommon.VersionBaseName);
@@ -525,6 +628,88 @@ index 6bbcc87..62020f7 100644
 +        }
 +    }
 +
++    /// <summary>
++    /// 下载改版单文件 exe，写入内置自替换约定的路径，然后交给 UpdateManager 完成替换并重启。
++    /// 复用上游成熟的自替换逻辑（新 exe 以 update 参数启动），避免自己写文件搬运。
++    /// </summary>
++    public async Task StartForkUpdateAsync()
++    {
++        if (ForkInstalling) return;
++
++        var release = _forkRelease;
++        if (release?.ExeUrl is null)
++        {
++            OpenForkDownload();
++            return;
++        }
++
++        ForkInstalling = true;
++        ForkDownloadEnabled = false;
++        var targetPath = Path.Combine(
++            LauncherPaths.ExecutableDirectory,
++            "PCL",
++            "Plain Craft Launcher Community Edition.exe");
++
++        try
++        {
++            var targetDir = Path.GetDirectoryName(targetPath);
++            if (!string.IsNullOrEmpty(targetDir)) Directory.CreateDirectory(targetDir);
++
++            var tracked = new DownloadFile(
++                [release.ExeUrl],
++                targetPath,
++                useBrowserUserAgent: true);
++
++            SetForkProgressText(0);
++            var downloadTask = FileDownloader.DownloadAsync(
++                release.ExeUrl,
++                targetPath,
++                useBrowserUserAgent: true,
++                trackedFile: tracked);
++
++            while (!downloadTask.IsCompleted)
++            {
++                SetForkProgressText(tracked.Progress);
++                await Task.Delay(150);
++            }
++
++            await downloadTask;
++            SetForkProgressText(1);
++
++            if (!string.IsNullOrWhiteSpace(release.ExeDigest))
++            {
++                var actual = (Files.GetFileSha256(targetPath) ?? string.Empty).ToLowerInvariant();
++                if (actual != release.ExeDigest)
++                    throw new InvalidOperationException(
++                        Lang.Text("Setup.Update.Fork.Error.HashMismatch"));
++            }
++
++            LauncherCommon.Log($"[ForkUpdate] 改版更新已下载：{release.Tag}");
++            UpdateManager.UpdateRestart(true);
++        }
++        catch (Exception ex)
++        {
++            LauncherCommon.Log(
++                ex,
++                "下载改版更新失败",
++                LauncherLogLevel.Feedback,
++                userSummary: Lang.Text("Setup.Update.Fork.Error.DownloadFailed"));
++            ForkDownloadText = Lang.Text("Setup.Update.Fork.Download.Retry");
++            ForkDownloadEnabled = true;
++        }
++        finally
++        {
++            ForkInstalling = false;
++            if (ForkDownloadEnabled) ForkDownloadText = Lang.Text("Setup.Update.Fork.Download.Install");
++        }
++    }
++
++    private void SetForkProgressText(double progress)
++    {
++        LauncherCommon.RunInUi(() =>
++            ForkDownloadText = Lang.Text("Setup.Update.Fork.Download.Progress",
++                Math.Clamp(progress * 100, 0, 100).ToString("F0")));
++    }
 +    /// <summary>查看改版发布说明。</summary>
 +    public async Task ShowForkChangelogAsync()
 +    {
@@ -574,7 +759,17 @@ index 6bbcc87..62020f7 100644
 +
      public async Task CheckUpdateAsync()
      {
++        if (ForkBuildInfo.DisableOfficialUpdate)
++        {
++            // 官方更新会把本改版覆盖成官方版本，这里直接跳过，改由「改版更新」卡片负责。
++            ShowUpdateCard = false;
++            ShowCheckCard = false;
++            return;
++        }
++
          if (_checking) return;
+         _checking = true;
+         ShowUpdateCard = false;
 diff --git a/PCL.Launcher/Views/Pages/Setup/PageSetupAbout.axaml b/PCL.Launcher/Views/Pages/Setup/PageSetupAbout.axaml
 index 5330898..e6f1d24 100644
 --- a/PCL.Launcher/Views/Pages/Setup/PageSetupAbout.axaml
@@ -611,10 +806,49 @@ index 5330898..e6f1d24 100644
              </ui:MyCard>
  
 diff --git a/PCL.Launcher/Views/Pages/Setup/PageSetupUpdate.axaml b/PCL.Launcher/Views/Pages/Setup/PageSetupUpdate.axaml
-index f136cab..539bd27 100644
+index 1961db3..418619c 100644
 --- a/PCL.Launcher/Views/Pages/Setup/PageSetupUpdate.axaml
 +++ b/PCL.Launcher/Views/Pages/Setup/PageSetupUpdate.axaml
-@@ -191,6 +191,80 @@
+@@ -12,7 +12,8 @@
+         <StackPanel Margin="25,25,25,10">
+             <ui:MyCard>
+                 <StackPanel Margin="20,15,20,15">
+-                    <Grid RowDefinitions="28,7,28,7,28">
++                    <Grid RowDefinitions="28,7,28,7,28"
++                          IsEnabled="{Binding OfficialSettingsEnabled}">
+                         <Grid.ColumnDefinitions>
+                             <ColumnDefinition Width="Auto"
+                                               SharedSizeGroup="Name" />
+@@ -80,9 +81,10 @@
+                 </StackPanel>
+             </ui:MyCard>
+ 
+-            <ui:MyCard x:Name="CardUpdate" Margin="0,15">
+-                <StackPanel Margin="20,20,20,20"
+-                            IsVisible="{Binding ShowUpdateCard}">
++            <ui:MyCard x:Name="CardUpdate"
++                       Margin="0,15"
++                       IsVisible="{Binding ShowUpdateCard}">
++                <StackPanel Margin="20,20,20,20">
+                     <Grid ColumnDefinitions="50,10,*,Auto"
+                           RowDefinitions="29,1,20,8,Auto,10,Auto">
+                         <ui:MyImage x:Name="ImgUpdateIcon"
+@@ -138,8 +140,12 @@
+                                          Text="{loc:Loc Setup.Update.Changelog.MoreInfo}" />
+                     </Grid>
+                 </StackPanel>
+-                <StackPanel Margin="20,20,20,20"
+-                            IsVisible="{Binding ShowCheckCard}">
++            </ui:MyCard>
++
++            <ui:MyCard x:Name="CardCheck"
++                       Margin="0,15"
++                       IsVisible="{Binding ShowCheckCard}">
++                <StackPanel Margin="20,20,20,20">
+                     <Grid ColumnDefinitions="50,10,*,80,10,100"
+                           RowDefinitions="29,1,20">
+                         <Image Grid.Row="0"
+@@ -186,6 +192,80 @@
                  </StackPanel>
              </ui:MyCard>
  
@@ -696,14 +930,14 @@ index f136cab..539bd27 100644
                         Margin="0,15"
                         Title="{loc:Loc Setup.Update.OtherOptions.Title}"
 diff --git a/PCL.Launcher/Views/Pages/Setup/PageSetupUpdate.axaml.cs b/PCL.Launcher/Views/Pages/Setup/PageSetupUpdate.axaml.cs
-index ea631da..8676da7 100644
+index ea631da..b480f78 100644
 --- a/PCL.Launcher/Views/Pages/Setup/PageSetupUpdate.axaml.cs
 +++ b/PCL.Launcher/Views/Pages/Setup/PageSetupUpdate.axaml.cs
 @@ -32,6 +32,11 @@ public partial class PageSetupUpdate : MyPageRight
          BtnChangelog.Click += (_, _) => PageSetupUpdateViewModel.OpenReleasesPage();
          BtnChangelogDetail.Click += async (_, _) => await ViewModel.ShowChangelogAsync();
          BtnUpdate.Click += async (_, _) => await ViewModel.StartUpdateAsync();
-+        BtnForkDownload.Click += (_, _) => ViewModel.OpenForkDownload();
++        BtnForkDownload.Click += async (_, _) => await ViewModel.StartForkUpdateAsync();
 +        BtnForkRetry.Click += async (_, _) => await ViewModel.CheckForkUpdateAsync();
 +        BtnForkChangelogDetail.Click += async (_, _) => await ViewModel.ShowForkChangelogAsync();
 +        BtnForkReleases.Click += (_, _) =>
@@ -720,10 +954,83 @@ index ea631da..8676da7 100644
      }
  
 diff --git a/PCL.Localization/Languages/en-GB.axaml b/PCL.Localization/Languages/en-GB.axaml
-index ca4a6a4..2617d87 100644
+index 46c401c..5f89a27 100644
 --- a/PCL.Localization/Languages/en-GB.axaml
 +++ b/PCL.Localization/Languages/en-GB.axaml
-@@ -2541,15 +2541,19 @@
+@@ -24,8 +24,7 @@
+     <sys:String x:Key="Application.EnvironmentWarning.System32Bit">- The current system is 32-bit. PCL CE and newer versions of Minecraft no longer support it. It is strongly recommended to reinstall a 64-bit system before playing.</sys:String>
+     <sys:String x:Key="Application.EnvironmentWarning.TempFolder">- PCL CE is running from a temporary folder. Please extract PCL CE from the compressed file before using it, otherwise game saves or settings may be lost.</sys:String>
+     <sys:String x:Key="Application.EnvironmentWarning.Title">Environment warning</sys:String>
+-    <sys:String x:Key="Application.EnvironmentWarning.WindowsVersion">- The Windows version does not meet the recommended requirement. Windows 10 21H2 or later is recommended. Consider upgrading Windows.</sys:String>
+-    <sys:String x:Key="Application.EnvironmentWarning.MacOsVersion">- The macOS version does not meet the recommended requirement. macOS 15 Sequoia or later is recommended. Consider upgrading macOS.</sys:String>
++    <sys:String x:Key="Application.EnvironmentWarning.WindowsVersion">- The Windows version does not meet the recommended requirement. Windows 10 1809 or later is recommended. Consider upgrading Windows.</sys:String>
+     <sys:String x:Key="Application.InitializationError.Path">PCL CE path: {0}</sys:String>
+     <sys:String x:Key="Application.InitializationError.PathUnavailable">Unable to obtain</sys:String>
+     <sys:String x:Key="Application.InitializationError.Title">PCL CE initialisation error</sys:String>
+@@ -61,16 +60,8 @@
+ 
+     <!-- Main.Menu -->
+ 
+-    <sys:String x:Key="Main.Menu.About">About PCL CE</sys:String>
+-    <sys:String x:Key="Main.Menu.CloseWindow">Close Window</sys:String>
+     <sys:String x:Key="Main.Menu.Help">Help</sys:String>
+-    <sys:String x:Key="Main.Menu.Hide">Hide PCL CE</sys:String>
+-    <sys:String x:Key="Main.Menu.HideOthers">Hide Others</sys:String>
+     <sys:String x:Key="Main.Menu.Minimize">Minimise</sys:String>
+-    <sys:String x:Key="Main.Menu.Quit">Quit PCL CE</sys:String>
+-    <sys:String x:Key="Main.Menu.Settings">Settings…</sys:String>
+-    <sys:String x:Key="Main.Menu.ShowAll">Show All</sys:String>
+-    <sys:String x:Key="Main.Menu.Window">Window</sys:String>
+ 
+     <!-- Common.Action -->
+ 
+@@ -984,7 +975,7 @@
+     <sys:String x:Key="Instance.Overall.Script.ExportFailed">Export launch script failed</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.Exporting">Exporting launch script...</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.ExportingWarning">Exporting launch script... (Note: using the script to launch may cause your login session to expire!)</sys:String>
+-    <sys:String x:Key="Instance.Overall.Script.FileFilter">Launch script (*{0})|*{0}</sys:String>
++    <sys:String x:Key="Instance.Overall.Script.FileFilter">Batch file (*.bat)|*.bat</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.SelectSaveTitle">Select where to save the script</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.WaitForLaunchTask">Please wait for the current launch task to finish first!</sys:String>
+     <sys:String x:Key="Instance.Overall.Shortcuts.InstanceFolder">Instance folder</sys:String>
+@@ -1416,8 +1407,7 @@
+     <sys:String x:Key="Instance.Setup.Advanced.IgnoreJavaCompatibility">Ignore Java compatibility warning</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.IgnoreJavaCompatibility.ToolTip">If a manually selected Java is incompatible with this instance, automatically skip the compatibility warning popup and force the use of the manually selected Java.</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.JvmArgs.ToolTip">Additional JVM arguments used when launching Minecraft. Do not modify unless you are certain what you are doing.&#xA;Supports substitution tokens from the Minecraft instance JSON, e.g. ${library_directory}.&#xA;&#xA;Leave empty to follow the global setting.</sys:String>
+-    <sys:String x:Key="Instance.Setup.Advanced.PreLaunchCommand.ToolTip">This does not override the global setting: the global command runs first, then the instance command.&#xA;&#xA;Executes a command or program before launching Minecraft, using Windows command prompt syntax.&#xA;&#xA;The following replacement tokens can be used for relative paths ({verpath}, {verindie} and {minecraft} end with \; {path} and {java} do not, so add the separator yourself):&#xA; · {path}: PCL CE's working directory&#xA; · {minecraft}: The .minecraft folder&#xA; · {verpath}: The instance folder (.minecraft\versions\instance-name\)&#xA; · {verindie}: The instance folder when instance isolation is enabled, otherwise the .minecraft folder&#xA; · {java}: The Java folder used by the game&#xA;&#xA;The following replacement tokens are also supported:&#xA; · {user}: Username&#xA; · {login}: Login method&#xA; · {uuid}: Player UUID&#xA; · {name}: Instance name&#xA; · {date}, {time}: System date and time&#xA; · {version}: Vanilla game version&#xA;&#xA;Examples:&#xA; · "{verpath}test.exe": Run test.exe in the instance folder&#xA; · "{java}\java.exe" -jar "{verpath}test.jar": Use the game's Java to run test.jar in the instance folder&#xA; · notepad "{verindie}options.txt": Open the instance settings file with Notepad&#xA;&#xA;It is recommended to wrap paths in double quotes to avoid launch failures caused by spaces in them.&#xA;When the command is executed, the working directory is the current .minecraft folder.</sys:String>
+-    <sys:String x:Key="Instance.Setup.Advanced.PreLaunchCommand.ToolTip.Posix">This does not override the global setting: the global command runs first, then the instance command.&#xA;&#xA;Executes a command or program before launching Minecraft, using POSIX shell syntax. Paths use / as the separator, and Java can be referenced as "{java}/java".&#xA;&#xA;The following replacement tokens can be used to build paths ({verpath}, {verindie} and {minecraft} end with /; {path} and {java} do not, so add the separator yourself):&#xA; · {path}: PCL CE's working directory&#xA; · {minecraft}: The .minecraft folder&#xA; · {verpath}: The instance folder&#xA; · {verindie}: The instance folder when instance isolation is enabled, otherwise the .minecraft folder&#xA; · {java}: The Java folder used by the game&#xA;&#xA;The following replacement tokens are also supported:&#xA; · {user}: Username&#xA; · {login}: Login method&#xA; · {uuid}: Player UUID&#xA; · {name}: Instance name&#xA; · {date}, {time}: System date and time&#xA; · {version}: Vanilla game version&#xA;&#xA;Examples:&#xA; · sh "{verpath}test.sh": Run test.sh in the instance folder (or chmod +x it and run "{verpath}test.sh" directly)&#xA; · "{java}/java" -jar "{verpath}test.jar": Use the game's Java to run test.jar in the instance folder&#xA; · xdg-open "{verindie}options.txt": Open the instance settings file with the default application (use open instead on macOS)&#xA;&#xA;It is recommended to wrap paths in double quotes to avoid launch failures caused by spaces in them.&#xA;When the command is executed, the working directory is the current .minecraft folder.</sys:String>
++    <sys:String x:Key="Instance.Setup.Advanced.PreLaunchCommand.ToolTip">This does not override the global setting: the global command runs first, then the instance command.&#xA;&#xA;Executes a command or programme before launching Minecraft, using Windows command prompt syntax.&#xA;&#xA;The following substitution tokens can be used for relative paths (paths end with \):&#xA; · {path}: PCL CE executable folder&#xA; · {minecraft}: .minecraft folder&#xA; · {verpath}: Instance folder (.minecraft\versions\instance-name\)&#xA; · {verindie}: Version folder when isolation is on, .minecraft folder otherwise&#xA; · {java}: Java runtime folder&#xA;&#xA;Additionally, these tokens are also supported:&#xA; · {user}: Player name&#xA; · {login}: Player login method&#xA; · {uuid}: Player UUID&#xA; · {name}: Game instance name&#xA; · {date}, {time}: Current system time&#xA; · {version}: Game vanilla version&#xA;&#xA;Examples:&#xA; · "{verpath}test.exe" : Run test.exe in the instance folder&#xA; · "{java}java.exe" -jar "{verpath}test.jar" : Run test.jar from the instance folder with Java&#xA; · notepad "{verindie}options.txt" : Open the instance settings file with Notepad&#xA;&#xA;Always wrap paths in double quotes to avoid failures caused by spaces.&#xA;The working directory when executing the command is the current .minecraft folder.</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.UseDebugLog4j">Use debug-level log4j configuration</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.UseDebugLog4j.Message">This option changes the game log level to the minimum, which may consume substantial disk space and potentially affect game performance. It may also pose some security risks. Do not change this option if you don't know what you're doing!&#xA;Are you sure you want to continue?</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.UseGlobalProxy">Follow launcher network proxy settings</sys:String>
+@@ -1526,18 +1516,9 @@
+     <sys:String x:Key="Launch.Account.Auth.OAuthLogin">Start OAuth login</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.UsePassword">»  Use password login</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.UseOAuth">»  Use OAuth login</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.CloseBlocked">Your browser doesn't allow this page to close itself. Please close the tab manually.</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.ErrorTitle">An error occurred</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Failed">Authorisation failed. Please return to the launcher and try again.</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.StatusFetchFailed">Could not retrieve the authorisation result (HTTP {0}).</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Success">Authorisation complete. You can now safely close this browser window.</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Title">Authorisation response received</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Welcome">Welcome back, {0}!</sys:String>
+ 
+     <!-- Launch.Account.LoginDialog -->
+ 
+-    <sys:String x:Key="Launch.Account.LoginDialog.BrowserCompleted">The authorisation result has been sent to the launcher. You can close this page now.</sys:String>
+-    <sys:String x:Key="Launch.Account.LoginDialog.BrowserInstructions">The Microsoft sign-in page has been opened in your browser. Please complete the login there.&#xA;&#xA;The launcher will continue automatically once you are done. If the page did not open or failed to load, click 'Reopen webpage'.</sys:String>
+     <sys:String x:Key="Launch.Account.LoginDialog.CopyCode">Copy code</sys:String>
+     <sys:String x:Key="Launch.Account.LoginDialog.Error.Init">Failed to initialise Microsoft login dialogue</sys:String>
+     <sys:String x:Key="Launch.Account.LoginDialog.Error.Load">Failed to load Microsoft login dialogue</sys:String>
+@@ -1740,7 +1721,6 @@
+     <sys:String x:Key="Launch.Skin.Cape.Name.MoonlightTrail">Moonlight Trail</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.Pan">Pan</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.PurpleHeart">Purple Heart</sys:String>
+-    <sys:String x:Key="Launch.Skin.Cape.Name.SnowGolem">Snow Golem</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.Translator">Translator</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.TranslatorChinese">Chinese Translator</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.Vanilla">Vanilla</sys:String>
+@@ -2561,15 +2541,19 @@
      <sys:String x:Key="Setup.About.SpecialThanks.GoBlog">Blog</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.Info.Bmclapi">Provided BMCLAPI mirror and Forge installation tool. Details at https://bmclapi.bangbang93.com</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.Info.Cloud">Provided cloud services for PCL CE.</sys:String>
@@ -743,7 +1050,241 @@ index ca4a6a4..2617d87 100644
      <sys:String x:Key="Setup.About.SpecialThanks.Name.Yunmoan">云默安 @ 至远光辉</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.Name.Z0z0r4">z0z0r4</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.OpenMcmod">Website</sys:String>
-@@ -3197,6 +3201,22 @@
+@@ -2771,7 +2755,8 @@
+     <sys:String x:Key="Setup.Launch.Advanced.DisableCrashAnalysis">Disable automatic crash analysis</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableCrashAnalysis.ToolTip">When enabled, the crash analysis page will no longer automatically appear when the game crashes.</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableJlw">Disable Java Launch Wrapper</sys:String>
+-    <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.UnsupportedNoticeToolTip">Do not wrap with Java Launch Wrapper when launching the game.&#xA;Java Launch Wrapper is only available on Windows x86/x64, so it has been forcibly disabled.</sys:String>
++    <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.Arm64Notice">Do not wrap with Java Wrapper when launching the game.&#xA;Java Wrapper has been forcibly disabled because the system is ARM64 architecture.</sys:String>
++    <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.Arm64ToolTip">Do not use Java Wrapper when launching the game.&#xA;Java Wrapper is disabled because this system uses ARM64 architecture.</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.ToolTip">PCL CE uses Java Launch Wrapper to fix issues where older Java versions cannot launch from paths containing Chinese characters.&#xA;If it is blocked by anti-cheat or causes other issues, you can disable it.</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableLF">Disable LegacyFix</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableLF.ToolTip">PCL CE uses LegacyFix when launching version 1.5.x and below to improve legacy version gameplay experience and fix compatibility issues.</sys:String>
+@@ -2788,8 +2773,7 @@
+     <sys:String x:Key="Setup.Launch.Advanced.JvmHead.ToolTip">Extra JVM arguments used when launching Minecraft. Do not change unless you are absolutely sure.&#xA;Supports string replacement tokens from Minecraft instance JSON, e.g. ${library_directory}.</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.MoreInInstanceSetup">You can find more advanced launch options in instance settings.</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand">Pre-launch command</sys:String>
+-    <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.ToolTip">Executes a command or program before Minecraft launches, using Windows command prompt syntax.&#xA;&#xA;The following replacement tokens can be used for relative paths ({verpath}, {verindie} and {minecraft} end with \; {path} and {java} do not, so add the separator yourself):&#xA; · {path}: PCL CE's working directory&#xA; · {minecraft}: The .minecraft folder&#xA; · {verpath}: The instance folder (.minecraft\versions\instance-name\)&#xA; · {verindie}: The instance folder when instance isolation is enabled, otherwise the .minecraft folder&#xA; · {java}: The Java folder used by the game&#xA;&#xA;The following replacement tokens are also supported:&#xA; · {user}: Username&#xA; · {login}: Login method&#xA; · {uuid}: Player UUID&#xA; · {name}: Instance name&#xA; · {date}, {time}: System date and time&#xA; · {version}: Vanilla game version&#xA;&#xA;Examples:&#xA; · "{verpath}test.exe": Run test.exe in the instance folder&#xA; · "{java}\java.exe" -jar "{verpath}test.jar": Use the game's Java to run test.jar in the instance folder&#xA; · notepad "{verindie}options.txt": Open the instance settings file with Notepad&#xA;&#xA;It is recommended to wrap paths in double quotes to avoid launch failures caused by spaces in them.&#xA;When the command is executed, the working directory is the current .minecraft folder.</sys:String>
+-    <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.ToolTip.Posix">Executes a command or program before Minecraft launches, using POSIX shell syntax. Paths use / as the separator, and Java can be referenced as "{java}/java".&#xA;&#xA;The following replacement tokens can be used to build paths ({verpath}, {verindie} and {minecraft} end with /; {path} and {java} do not, so add the separator yourself):&#xA; · {path}: PCL CE's working directory&#xA; · {minecraft}: The .minecraft folder&#xA; · {verpath}: The instance folder&#xA; · {verindie}: The instance folder when instance isolation is enabled, otherwise the .minecraft folder&#xA; · {java}: The Java folder used by the game&#xA;&#xA;The following replacement tokens are also supported:&#xA; · {user}: Username&#xA; · {login}: Login method&#xA; · {uuid}: Player UUID&#xA; · {name}: Instance name&#xA; · {date}, {time}: System date and time&#xA; · {version}: Vanilla game version&#xA;&#xA;Examples:&#xA; · sh "{verpath}test.sh": Run test.sh in the instance folder (or chmod +x it and run "{verpath}test.sh" directly)&#xA; · "{java}/java" -jar "{verpath}test.jar": Use the game's Java to run test.jar in the instance folder&#xA; · xdg-open "{verindie}options.txt": Open the instance settings file with the default application (use open instead on macOS)&#xA;&#xA;It is recommended to wrap paths in double quotes to avoid launch failures caused by spaces in them.&#xA;When the command is executed, the working directory is the current .minecraft folder.</sys:String>
++    <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.ToolTip">Execute a specific command or programme before Minecraft launches. The syntax is the same as Windows Command Prompt.&#xA;&#xA;The following replacement tokens can be used for relative paths (paths all end with \):&#xA; · {path}: The folder containing PCL CE's exe file&#xA; · {minecraft}: The .minecraft folder&#xA; · {verpath}: Instance folder (.minecraft\versions\instance_name\)&#xA; · {verindie}: Same as the instance folder when instance isolation is enabled; otherwise same as the .minecraft folder&#xA; · {java}: The Java folder used by the game&#xA;&#xA;The following replacement tokens are also supported:&#xA; · {user}: Username&#xA; · {login}: Login method&#xA; · {uuid}: Player UUID&#xA; · {name}: Instance name&#xA; · {date}, {time}: System time&#xA; · {version}: Vanilla game version&#xA;&#xA;Examples:&#xA; · "{verpath}test.exe": Run test.exe in the instance folder&#xA; · "{java}java.exe" -jar "{verpath}test.jar": Use Java to run test.jar in the instance folder&#xA; · notepad "{verindie}options.txt": Open the instance settings file with Notepad&#xA;&#xA;It is recommended to wrap paths in double quotes to avoid launch failures caused by spaces in the path.&#xA;When the command is executed, the working directory is the current .minecraft folder.</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.Wait">Wait for command completion before continuing launch</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.Renderer.DirectX12">DirectX 12 (d3d12)</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.Renderer.GameDefault">Game default</sys:String>
+@@ -2830,10 +2814,10 @@
+     <sys:String x:Key="Setup.Launch.Options.IpStack.JavaDefault">Java default</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.IpStack.Label">IP protocol preference</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.IpStack.ToolTip">Set the Minecraft IP protocol preference through JVM arguments.&#xA;In general, IPv4 preferred is recommended to ensure that the PCL CE lobby works properly.&#xA;If you need manual IPv6 networking, you can choose another option.&#xA;&#xA;IPv4 preferred: -Djava.net.preferIPv4Stack=true&#xA;Default: no extra arguments&#xA;IPv6 preferred: -Djava.net.preferIPv6Stack=true</sys:String>
+-    <sys:String x:Key="Setup.Launch.Options.MsAuth.AuthorizationCode">Authorization Code Flow</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.MsAuth.DeviceCode">Device Code Flow</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.MsAuth.Label">Microsoft login method</sys:String>
+-    <sys:String x:Key="Setup.Launch.Options.MsAuth.ToolTip">The Authorization Code Flow opens the Microsoft sign-in page in your browser and returns to the launcher automatically after you sign in, which is simpler.&#xA;The Device Code Flow asks you to enter a code on a web page, but lets you authenticate on any device with a web browser.&#xA;If you encounter issues with the Authorization Code Flow, try using the Device Code Flow.&#xA;If you are temporarily logging in on a public computer, Device Code Flow is recommended.</sys:String>
++    <sys:String x:Key="Setup.Launch.Options.MsAuth.ToolTip">The Web Account Manager has a simpler Microsoft login flow, whilst the Device Code Flow allows you to authenticate on any device with a web browser.&#xA;If you encounter issues with the Web Account Manager, try using the Device Code Flow.&#xA;If you are temporarily logging in on a public computer, Device Code Flow is recommended.&#xA;&#xA;Due to issues with some dependencies, this option is temporarily forced to Device Code Flow.</sys:String>
++    <sys:String x:Key="Setup.Launch.Options.MsAuth.WebManager">Web Account Manager (temporarily forced to Device Code Flow)</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.Priority.AboveNormal">High (prioritises game performance, but may cause other programmes to lag)</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.Priority.BelowNormal">Low (prioritises other programmes, but may cause the game to lag; suitable for running in the background)</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.Priority.High">Very high (use with caution, may severely impact other programmes)</sys:String>
+@@ -2918,89 +2902,6 @@
+     <sys:String x:Key="Setup.Log.Clear.Success">Log files cleaned successfully!</sys:String>
+     <sys:String x:Key="Setup.Log.ClearHistory">Clear historical logs</sys:String>
+     <sys:String x:Key="Setup.Log.CurrentSuffix">{0} (current)</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Collecting">Collecting device information...</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Copy">Copy to clipboard</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export">Export as TXT</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.Failed">Failed to save device information</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.Filter">PCL CE device information|*.txt</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.SaveTitle">Export device information</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.Success">Device information saved!</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Administrator">Administrator</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Architecture">System architecture</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.AvailableMemory">Available memory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ClrVersion">CLR version</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.CodePage">Default code page</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.CommandLine">Command line</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.CpuName">CPU model</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Culture">Format culture</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.BiosVersion">BIOS</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DataDisk">Data directory free space</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DeviceModel">Device model</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GameDirectory">Game directory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GameDisk">Game directory free space</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuCodename">Core codename</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.IPv6">IPv6 support</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Kernel">Kernel</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OsBuild">System build</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.PhysicalCores">Physical cores</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.SystemUptime">System uptime</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Device">Device</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Storage">Storage</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.DiskFree">{0} GiB free of {1} GiB</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.IPv6.Public">Public</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.IPv6.Rfc4193">Unique local</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.IPv6.Unavailable">Unavailable</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DataDirectory">Data directory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DesktopEnvironment">Desktop environment</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayCount">Display count</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayName">Display {0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayProtocol">Display protocol</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayResolution">Resolution</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayScaling">Scaling</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayWorkArea">Work area</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DotNetRuntime">.NET runtime</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Dpi">UI DPI</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ExecutablePath">Executable</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuDriver">Driver version</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuMemory">VRAM</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuName">Graphics card {0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuNone">No graphics device detected</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Graphics">Graphics</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Is64Bit">64-bit system</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LauncherId">Launcher ID</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LauncherVersion">Launcher version</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LogDirectory">Log directory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LogicalProcessors">Logical processors</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.MachineName">Device name</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.MemoryUsage">Memory usage</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OperatingSystem">Operating system</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OsDescription">System description</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OsVersion">System version</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.PackageKind">Installation type</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.PackageKindPortable">Portable</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ProcessArchitecture">Process architecture</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ProcessMemory">Process memory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.TimeZone">Time zone</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.TotalMemory">Physical memory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.UiLanguage">UI language</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Uptime">Uptime</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Display">Display</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Graphics">Graphics</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Launcher">Launcher</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Memory">Memory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.OperatingSystem">Operating system</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Overview">Overview</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Processor">Processor</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Runtime">Runtime</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Summary.Caption">Current device</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Summary.DeviceLine">PCL CE {0} · {1}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Summary.HardwareLine">{0} · {1}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Text.CapturedAt">Generated at: {0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Text.Header">PCL CE device information</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Text.LauncherVersion">Launcher version: {0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Title">Device information</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.None">None</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.PrimarySuffix"> (primary)</sys:String>
+     <sys:String x:Key="Setup.Log.Export">Export log</sys:String>
+     <sys:String x:Key="Setup.Log.ExportAll">Export all logs</sys:String>
+     <sys:String x:Key="Setup.Log.ExportFailed">Failed to save log</sys:String>
+@@ -3076,10 +2977,6 @@
+     <sys:String x:Key="Setup.Misc.System.ImportSettings.SelectTitle">Select config file</sys:String>
+     <sys:String x:Key="Setup.Misc.System.ImportSettings.Success.Message">Settings imported successfully! Please restart PCL CE to apply them...</sys:String>
+     <sys:String x:Key="Setup.Misc.System.ImportSettings.Success.Restart">Restart</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints">Reset hint states</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints.Title">Confirm reset</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints.Message">Reset all hint states? PCL will restart and this cannot be undone.</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints.Confirm">Confirm and restart</sys:String>
+     <sys:String x:Key="Setup.Misc.System.MaxLogLines">Real-time log lines</sys:String>
+     <sys:String x:Key="Setup.Misc.System.MaxLogLines.ToolTip">Maximum number of lines displayed in the real-time log feature. Old logs are automatically deleted when exceeded.</sys:String>
+     <sys:String x:Key="Setup.Misc.System.MaxLogLines.Unlimited">Unlimited</sys:String>
+@@ -3120,25 +3017,13 @@
+     <sys:String x:Key="Setup.Ui.Background.ColorOverlay">Overlay coloured background</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.ContentAdapt">Adaptive</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.NoAvailableContent">No available background detected!</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.OpenFolder.ToolTip">Put background images or videos in this folder. PCL CE will randomly load one each time it starts.</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.OpenFolder.ToolTip">Put background images in this folder. PCL CE will randomly load one each time it starts.</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.Refresh">Refresh</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.Refresh.Success">The background has been refreshed: {0}</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Refresh.ToolTip">Randomly load a background image or video from this folder</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.Refresh.ToolTip">Randomly load a background image from this folder</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.Title">Backgrounds</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.TitleDefault">Background content</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.TitleWithCount">Background content ({0})</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg">FFmpeg path</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Hint">Auto-detect</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.ToolTip">Leave empty to detect PATH, PCL/ffmpeg and common installation locations automatically</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Browse">Browse...</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Detect">Detect</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Available">FFmpeg detected: {0}</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.NotFound">FFmpeg was not found, so video backgrounds cannot be played. Install FFmpeg, add it to PATH, or specify its path.</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Invalid">The specified FFmpeg cannot be run: {0}</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.ServiceUnavailable">The external command service is unavailable, so FFmpeg cannot be detected.</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.FileFilter">FFmpeg executable|ffmpeg*|All files|*</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.SelectTitle">Select FFmpeg executable</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Refresh.Failed">Failed to refresh the background content. See the log for details.</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.TitleDefault">Background image</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.TitleWithCount">Background images ({0})</sys:String>
+ 
+     <!-- Setup.Ui.Background.Suit -->
+ 
+@@ -3157,11 +3042,7 @@
+ 
+     <!-- Setup.Ui.Basic -->
+ 
+-    <sys:String x:Key="Setup.Ui.Basic.AdvancedMaterial">Advanced material</sys:String>
+-    <sys:String x:Key="Setup.Ui.Basic.AdvancedMaterial.ToolTip">When enabled, blur effects will be applied to some transparent areas, such as cards.&#xA;Note that this feature consumes significant GPU resources and may cause lag!</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.BlueHint">Blue, blue, and more blue! Want to escape from the blue dilemma? Use the official snapshot build!</sys:String>
+-    <sys:String x:Key="Setup.Ui.Basic.BlurRadius">Blur radius</sys:String>
+-    <sys:String x:Key="Setup.Ui.Basic.BlurRadius.ToolTip">Sets the sampling radius of the blur effect. Larger values produce stronger blur.</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.GetSnapshot">Get official snapshot build</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.LockWindow">Lock launcher size</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.Opacity">Opacity</sys:String>
+@@ -3177,7 +3058,6 @@
+     <sys:String x:Key="Setup.Ui.FeatureHide.SubInstance">'Properties' subpages</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.SubSetup">'Settings' subpages</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.SubTools">'Tools' subpages</sys:String>
+-    <sys:String x:Key="Setup.Ui.FeatureHide.SubDownload">'Download' subpages</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.TemporaryHint">Press F12 to disable feature hiding settings temporarily. Do not forget it or you will not be able to change the settings back...</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Title">Feature hiding</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.TitleTemporarilyDisabled">Feature hiding (disabled temporarily, press F12 to re-enable)</sys:String>
+@@ -3195,7 +3075,6 @@
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.GameManage">Management</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.InstanceSelect">Selection</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.InstanceSelect.ToolTip">Hide the selection and properties buttons below the Launch button.</sys:String>
+-    <sys:String x:Key="Setup.Ui.FeatureHide.Item.Installation">Installers</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.Java">Java</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.Language">Language</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.Launch">Launch</sys:String>
+@@ -3267,10 +3146,6 @@
+     <sys:String x:Key="Setup.Ui.Logo.ClearImage">Clear the icon</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.Image">Icon</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.LeftAlign">Align left</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle">macOS title bar style</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle.OnlyMacOS">This option is only available on macOS.</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle.Separate">Separate</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle.Unified">Unified</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.None">None</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.Text">Text</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.TextLabel">Text</sys:String>
+@@ -3300,13 +3175,6 @@
+     <sys:String x:Key="Setup.Ui.Theme.Color.CatBlue">LTCat Blue</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Color.CrashBlue">Crash Blue</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Color.Hmcl">HMCL</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Color.Custom">Custom</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Hue">Hue</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Sv">Saturation &amp; value</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Saturation">Saturation</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Lightness">Lightness</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.HueDelta">Hue gradient</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.TitleBarGradient">Title bar gradient</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Color.SkyBlue">Sky Blue</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Dark">Dark</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.DarkColor">Dark theme colour</sys:String>
+@@ -3314,15 +3182,7 @@
+     <sys:String x:Key="Setup.Ui.Theme.FollowSystem">Follow system</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Light">Light</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.LightColor">Light theme colour</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Title">Theme &amp; colours</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Appearance.Title">Appearance</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Theme">Theme</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Theme.ToolTip">The launcher's theme colour. Each appearance mode can have its own theme.</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Mode.Light">Light mode</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Mode.Dark">Dark mode</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Palette">Theme palette</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Title">Custom colours</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.InvalidColor">Invalid colour format</sys:String>
++    <sys:String x:Key="Setup.Ui.Theme.Title">Theme</sys:String>
+ 
+     <!-- Setup.Update -->
+ 
+@@ -3341,6 +3201,27 @@
      <sys:String x:Key="Setup.Update.Error.NetworkFailed">Unable to retrieve latest version information. Please check your network connection.</sys:String>
      <sys:String x:Key="Setup.Update.Install">Download and install</sys:String>
      <sys:String x:Key="Setup.Update.Flatpak">Update through Flatpak/software centre</sys:String>
@@ -755,6 +1296,11 @@ index ca4a6a4..2617d87 100644
 +    <sys:String x:Key="Setup.Update.Fork.Download.Zip">Download fork zip</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Download.Page">Open fork download page</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Download.Exe">Download fork exe</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">Failed to download the fork update. Check your network and retry.</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">Fork update failed hash verification; the download may be incomplete. Please retry.</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Retry">Retry download</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Progress">Downloading {0}%</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Install">Install fork update</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Desc.New">A new fork build is available, published {0}</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Desc.Latest">Fork build is up to date (published {0})</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Changelog.View">View fork changelog</sys:String>
@@ -766,11 +1312,108 @@ index ca4a6a4..2617d87 100644
      <sys:String x:Key="Setup.Update.OpenDownload">Open download page</sys:String>
      <sys:String x:Key="Setup.Update.Latest">Already up to date</sys:String>
      <sys:String x:Key="Setup.Update.MirrorChyanCdk.Get">Get CDK</sys:String>
+@@ -3450,7 +3331,6 @@
+     <sys:String x:Key="Tools.GameLink.Error.ServerMessage">A lobby server error occurred.&#xA;&#xA;Original error:&#xA;{0}</sys:String>
+     <sys:String x:Key="Tools.GameLink.Error.UpdateRequired">Please update to the latest PCL CE to use lobby features.</sys:String>
+     <sys:String x:Key="Tools.GameLink.Eula.Disabled">Lobby feature disabled!</sys:String>
+-    <sys:String x:Key="Tools.GameLink.Eula.NotAccepted">You haven't accepted the lobby terms yet</sys:String>
+     <sys:String x:Key="Tools.GameLink.Eula.RevokeConfirm">Are you sure you want to revoke the lobby agreement authorisation?</sys:String>
+     <sys:String x:Key="Tools.GameLink.Eula.RevokeTitle">Revoke authorisation</sys:String>
+     <sys:String x:Key="Tools.GameLink.Exit.ConfirmMessage">Are you sure you want to exit the lobby?</sys:String>
+@@ -3827,10 +3707,8 @@
+     <sys:String x:Key="Setup.Misc.System.Telemetry.Unavailable">This version has been modified or is an unofficial build, so Sentry reporting is unavailable</sys:String>
+     <sys:String x:Key="Tools.Test.Dependency.Package.D3DMappingLayers">OpenGL compatibility pack</sys:String>
+     <sys:String x:Key="Tools.Test.Dependency.Package.WebpImageExtension">WebP component</sys:String>
+-    <sys:String x:Key="Setup.Ui.Error.BackgroundVideoUnsupported">Failed to refresh the background. The video cannot be decoded. Make sure the file is intact, or re-encode it to a common format and try again.</sys:String>
++    <sys:String x:Key="Setup.Ui.Error.BackgroundVideoUnsupported">Failed to refresh the background. The video may not be encoded as H.264 (AVC). Re-encode it as H.264 (AVC) and try again.</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.ImageLoadFailed">Failed to load the image, trying to play the file as a video: {0}</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.PauseVideo">Pause video backgrounds whilst an instance is running</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.PauseVideo.ToolTip">If enabled, the background cannot be refreshed whilst the game is running</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.HardwareAcceleration">Use hardware-accelerated decoding for video backgrounds</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.HardwareAcceleration.ToolTip">Prefer FFmpeg hardware decoding to reduce CPU usage. Falls back to software decoding when unavailable. Hardware decoding may increase VRAM usage.</sys:String>
+ </ResourceDictionary>
 diff --git a/PCL.Localization/Languages/en-US.axaml b/PCL.Localization/Languages/en-US.axaml
-index 2f1b019..c356ff7 100644
+index 46a78cb..941f17d 100644
 --- a/PCL.Localization/Languages/en-US.axaml
 +++ b/PCL.Localization/Languages/en-US.axaml
-@@ -2600,15 +2600,19 @@
+@@ -24,8 +24,7 @@
+     <sys:String x:Key="Application.EnvironmentWarning.System32Bit">- The current system is 32-bit. PCL CE and newer versions of Minecraft no longer support it. It is strongly recommended to reinstall a 64-bit system before playing.</sys:String>
+     <sys:String x:Key="Application.EnvironmentWarning.TempFolder">- PCL CE is running from a temporary folder. Please extract PCL CE from the compressed file before using it, otherwise game saves or settings may be lost.</sys:String>
+     <sys:String x:Key="Application.EnvironmentWarning.Title">Environment warning</sys:String>
+-    <sys:String x:Key="Application.EnvironmentWarning.WindowsVersion">- The Windows version does not meet the recommended requirement. Windows 10 21H2 or later is recommended. Consider upgrading Windows.</sys:String>
+-    <sys:String x:Key="Application.EnvironmentWarning.MacOsVersion">- The macOS version does not meet the recommended requirement. macOS 15 Sequoia or later is recommended. Consider upgrading macOS.</sys:String>
++    <sys:String x:Key="Application.EnvironmentWarning.WindowsVersion">- The Windows version does not meet the recommended requirement. Windows 10 1809 or later is recommended. Consider upgrading Windows.</sys:String>
+     <sys:String x:Key="Application.InitializationError.Path">PCL CE path: {0}</sys:String>
+     <sys:String x:Key="Application.InitializationError.PathUnavailable">Unable to obtain</sys:String>
+     <sys:String x:Key="Application.InitializationError.Title">PCL CE initialization error</sys:String>
+@@ -61,16 +60,8 @@
+ 
+     <!-- Main.Menu -->
+ 
+-    <sys:String x:Key="Main.Menu.About">About PCL CE</sys:String>
+-    <sys:String x:Key="Main.Menu.CloseWindow">Close Window</sys:String>
+     <sys:String x:Key="Main.Menu.Help">Help</sys:String>
+-    <sys:String x:Key="Main.Menu.Hide">Hide PCL CE</sys:String>
+-    <sys:String x:Key="Main.Menu.HideOthers">Hide Others</sys:String>
+     <sys:String x:Key="Main.Menu.Minimize">Minimize</sys:String>
+-    <sys:String x:Key="Main.Menu.Quit">Quit PCL CE</sys:String>
+-    <sys:String x:Key="Main.Menu.Settings">Settings…</sys:String>
+-    <sys:String x:Key="Main.Menu.ShowAll">Show All</sys:String>
+-    <sys:String x:Key="Main.Menu.Window">Window</sys:String>
+ 
+     <!-- Common.Action -->
+ 
+@@ -1023,7 +1014,7 @@
+     <sys:String x:Key="Instance.Overall.Script.ExportFailed">Export launch script failed</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.Exporting">Exporting launch script...</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.ExportingWarning">Exporting launch script... (Note: using the script to launch may cause your login session to expire!)</sys:String>
+-    <sys:String x:Key="Instance.Overall.Script.FileFilter">Launch script (*{0})|*{0}</sys:String>
++    <sys:String x:Key="Instance.Overall.Script.FileFilter">Batch file (*.bat)|*.bat</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.SelectSaveTitle">Select where to save the script</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.WaitForLaunchTask">Please wait for the current launch task to finish first!</sys:String>
+     <sys:String x:Key="Instance.Overall.Shortcuts.InstanceFolder">Instance folder</sys:String>
+@@ -1460,8 +1451,7 @@
+     <sys:String x:Key="Instance.Setup.Advanced.IgnoreJavaCompatibility">Ignore Java compatibility warning</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.IgnoreJavaCompatibility.ToolTip">If a manually selected Java is incompatible with this instance, automatically skip the compatibility warning popup and force the use of the manually selected Java.</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.JvmArgs.ToolTip">Additional JVM arguments used when launching Minecraft. Do not modify unless you are certain what you are doing.&#xA;Supports substitution tokens from the Minecraft instance JSON, e.g. ${library_directory}.&#xA;&#xA;Leave empty to follow the global setting.</sys:String>
+-    <sys:String x:Key="Instance.Setup.Advanced.PreLaunchCommand.ToolTip">This does not override the global setting: the global command runs first, then the instance command.&#xA;&#xA;Executes a command or program before launching Minecraft, using Windows command prompt syntax.&#xA;&#xA;The following replacement tokens can be used for relative paths ({verpath}, {verindie}, and {minecraft} end with \; {path} and {java} do not, so add the separator yourself):&#xA; · {path}: PCL CE's working directory&#xA; · {minecraft}: The .minecraft folder&#xA; · {verpath}: The instance folder (.minecraft\versions\instance-name\)&#xA; · {verindie}: The instance folder when instance isolation is enabled, otherwise the .minecraft folder&#xA; · {java}: The Java folder used by the game&#xA;&#xA;The following replacement tokens are also supported:&#xA; · {user}: Username&#xA; · {login}: Login method&#xA; · {uuid}: Player UUID&#xA; · {name}: Instance name&#xA; · {date}, {time}: System date and time&#xA; · {version}: Vanilla game version&#xA;&#xA;Examples:&#xA; · "{verpath}test.exe": Run test.exe in the instance folder&#xA; · "{java}\java.exe" -jar "{verpath}test.jar": Use the game's Java to run test.jar in the instance folder&#xA; · notepad "{verindie}options.txt": Open the instance settings file with Notepad&#xA;&#xA;It is recommended to wrap paths in double quotes to avoid launch failures caused by spaces in them.&#xA;When the command is executed, the working directory is the current .minecraft folder.</sys:String>
+-    <sys:String x:Key="Instance.Setup.Advanced.PreLaunchCommand.ToolTip.Posix">This does not override the global setting: the global command runs first, then the instance command.&#xA;&#xA;Executes a command or program before launching Minecraft, using POSIX shell syntax. Paths use / as the separator, and Java can be referenced as "{java}/java".&#xA;&#xA;The following replacement tokens can be used to build paths ({verpath}, {verindie}, and {minecraft} end with /; {path} and {java} do not, so add the separator yourself):&#xA; · {path}: PCL CE's working directory&#xA; · {minecraft}: The .minecraft folder&#xA; · {verpath}: The instance folder&#xA; · {verindie}: The instance folder when instance isolation is enabled, otherwise the .minecraft folder&#xA; · {java}: The Java folder used by the game&#xA;&#xA;The following replacement tokens are also supported:&#xA; · {user}: Username&#xA; · {login}: Login method&#xA; · {uuid}: Player UUID&#xA; · {name}: Instance name&#xA; · {date}, {time}: System date and time&#xA; · {version}: Vanilla game version&#xA;&#xA;Examples:&#xA; · sh "{verpath}test.sh": Run test.sh in the instance folder (or chmod +x it and run "{verpath}test.sh" directly)&#xA; · "{java}/java" -jar "{verpath}test.jar": Use the game's Java to run test.jar in the instance folder&#xA; · xdg-open "{verindie}options.txt": Open the instance settings file with the default application (use open instead on macOS)&#xA;&#xA;It is recommended to wrap paths in double quotes to avoid launch failures caused by spaces in them.&#xA;When the command is executed, the working directory is the current .minecraft folder.</sys:String>
++    <sys:String x:Key="Instance.Setup.Advanced.PreLaunchCommand.ToolTip">This does not override the global setting: the global command runs first, then the instance command.&#xA;&#xA;Executes a command or program before launching Minecraft, using Windows command prompt syntax.&#xA;&#xA;The following substitution tokens can be used for relative paths (paths end with \):&#xA; · {path}: PCL CE executable folder&#xA; · {minecraft}: .minecraft folder&#xA; · {verpath}: Instance folder (.minecraft\versions\instance-name\)&#xA; · {verindie}: Version folder when isolation is on, .minecraft folder otherwise&#xA; · {java}: Java runtime folder&#xA;&#xA;Additionally, these tokens are also supported:&#xA; · {user}: Player name&#xA; · {login}: Player login method&#xA; · {uuid}: Player UUID&#xA; · {name}: Game instance name&#xA; · {date}, {time}: Current system time&#xA; · {version}: Game vanilla version&#xA;&#xA;Examples:&#xA; · "{verpath}test.exe" : Run test.exe in the instance folder&#xA; · "{java}java.exe" -jar "{verpath}test.jar" : Run test.jar from the instance folder with Java&#xA; · notepad "{verindie}options.txt" : Open the instance settings file with Notepad&#xA;&#xA;Always wrap paths in double quotes to avoid failures caused by spaces.&#xA;The working directory when executing the command is the current .minecraft folder.</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.UseDebugLog4j">Use debug-level log4j configuration</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.UseDebugLog4j.Message">This option changes the game log level to the minimum, which may consume substantial disk space and potentially affect game performance. It may also pose some security risks. Do not change this option if you don't know what you're doing!&#xA;Are you sure you want to continue?</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.UseGlobalProxy">Follow launcher network proxy settings</sys:String>
+@@ -1565,13 +1555,6 @@
+     <sys:String x:Key="Launch.Account.Auth.OAuth.CallbackHandleFailed">Failed to handle the callback</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.OAuth.CallbackParseFailed">Failed to parse callback parameters</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.OAuth.CallbackReadFailed">Failed to read callback content</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.CloseBlocked">Your browser doesn't allow this page to close itself. Please close the tab manually.</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.ErrorTitle">An error occurred</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Failed">Authorization failed. Please return to the launcher and try again.</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.StatusFetchFailed">Could not retrieve the authorization result (HTTP {0}).</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Success">Authorization complete. You can now safely close this browser window.</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Title">Authorization response received</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Welcome">Welcome back, {0}!</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.OAuth.ProfileFetchFailed">Failed to fetch user information. Please try signing in again.</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.OAuthLogin">Start OAuth login</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.Password">Password</sys:String>
+@@ -1584,8 +1567,6 @@
+ 
+     <!-- Launch.Account.LoginDialog -->
+ 
+-    <sys:String x:Key="Launch.Account.LoginDialog.BrowserCompleted">The authorization result has been sent to the launcher. You can close this page now.</sys:String>
+-    <sys:String x:Key="Launch.Account.LoginDialog.BrowserInstructions">The Microsoft sign-in page has been opened in your browser. Please complete the login there.&#xA;&#xA;The launcher will continue automatically once you are done. If the page did not open or failed to load, click "Reopen webpage".</sys:String>
+     <sys:String x:Key="Launch.Account.LoginDialog.CopyCode">Copy code</sys:String>
+     <sys:String x:Key="Launch.Account.LoginDialog.Error.Init">Failed to initialize Microsoft login dialog</sys:String>
+     <sys:String x:Key="Launch.Account.LoginDialog.Error.Load">Failed to load Microsoft login dialog</sys:String>
+@@ -1790,7 +1771,6 @@
+     <sys:String x:Key="Launch.Skin.Cape.Name.MoonlightTrail">Moonlight Trail</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.Pan">Pan</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.PurpleHeart">Purple Heart</sys:String>
+-    <sys:String x:Key="Launch.Skin.Cape.Name.SnowGolem">Snow Golem</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.Translator">Translator</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.TranslatorChinese">Chinese Translator</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.Twisted">Twisted</sys:String>
+@@ -2620,15 +2600,19 @@
      <sys:String x:Key="Setup.About.SpecialThanks.GoBlog">Blog</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.Info.Bmclapi">Provided BMCLAPI mirror and Forge installation tool. Details at https://bmclapi.bangbang93.com</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.Info.Cloud">Provided cloud services for PCL CE.</sys:String>
@@ -790,7 +1433,241 @@ index 2f1b019..c356ff7 100644
      <sys:String x:Key="Setup.About.SpecialThanks.Name.Yunmoan">云默安 @ 至远光辉</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.Name.Z0z0r4">z0z0r4</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.OpenMcmod">Website</sys:String>
-@@ -3266,6 +3270,22 @@
+@@ -2839,7 +2823,8 @@
+     <sys:String x:Key="Setup.Launch.Advanced.DisableCrashAnalysis">Disable automatic crash analysis</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableCrashAnalysis.ToolTip">When enabled, the crash analysis page will no longer automatically appear when the game crashes.</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableJlw">Disable Java Launch Wrapper</sys:String>
+-    <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.UnsupportedNoticeToolTip">Do not wrap with Java Launch Wrapper when launching the game.&#xA;Java Launch Wrapper is only available on Windows x86/x64, so it has been forcibly disabled.</sys:String>
++    <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.Arm64Notice">Do not wrap with Java Wrapper when launching the game.&#xA;Java Wrapper has been forcibly disabled because the system is ARM64 architecture.</sys:String>
++    <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.Arm64ToolTip">Do not use Java Wrapper when launching the game.&#xA;Java Wrapper is disabled because this system uses ARM64 architecture.</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.ToolTip">PCL CE uses Java Launch Wrapper to fix issues where older Java versions cannot launch from paths containing Chinese characters.&#xA;If it is blocked by anti-cheat or causes other issues, you can disable it.</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableLF">Disable LegacyFix</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableLF.ToolTip">PCL CE uses LegacyFix when launching version 1.5.x and below to improve legacy version gameplay experience and fix compatibility issues.</sys:String>
+@@ -2856,8 +2841,7 @@
+     <sys:String x:Key="Setup.Launch.Advanced.LockMemory.ToolTip">When enabled, the launcher additionally appends -Xms equal to the maximum heap (-Xmx), fixing the heap size. This implicitly disables heap memory uncommit, reducing latency jitter caused by the OS unmapping and remapping memory pages, and helps ZGC's collection prediction. The trade-off is that the game holds close to the maximum allocated memory for its entire runtime.</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.MoreInInstanceSetup">You can find more advanced launch options in instance settings.</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand">Pre-launch command</sys:String>
+-    <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.ToolTip">Executes a command or program before Minecraft launches, using Windows command prompt syntax.&#xA;&#xA;The following replacement tokens can be used for relative paths ({verpath}, {verindie}, and {minecraft} end with \; {path} and {java} do not, so add the separator yourself):&#xA; · {path}: PCL CE's working directory&#xA; · {minecraft}: The .minecraft folder&#xA; · {verpath}: The instance folder (.minecraft\versions\instance-name\)&#xA; · {verindie}: The instance folder when instance isolation is enabled, otherwise the .minecraft folder&#xA; · {java}: The Java folder used by the game&#xA;&#xA;The following replacement tokens are also supported:&#xA; · {user}: Username&#xA; · {login}: Login method&#xA; · {uuid}: Player UUID&#xA; · {name}: Instance name&#xA; · {date}, {time}: System date and time&#xA; · {version}: Vanilla game version&#xA;&#xA;Examples:&#xA; · "{verpath}test.exe": Run test.exe in the instance folder&#xA; · "{java}\java.exe" -jar "{verpath}test.jar": Use the game's Java to run test.jar in the instance folder&#xA; · notepad "{verindie}options.txt": Open the instance settings file with Notepad&#xA;&#xA;It is recommended to wrap paths in double quotes to avoid launch failures caused by spaces in them.&#xA;When the command is executed, the working directory is the current .minecraft folder.</sys:String>
+-    <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.ToolTip.Posix">Executes a command or program before Minecraft launches, using POSIX shell syntax. Paths use / as the separator, and Java can be referenced as "{java}/java".&#xA;&#xA;The following replacement tokens can be used to build paths ({verpath}, {verindie}, and {minecraft} end with /; {path} and {java} do not, so add the separator yourself):&#xA; · {path}: PCL CE's working directory&#xA; · {minecraft}: The .minecraft folder&#xA; · {verpath}: The instance folder&#xA; · {verindie}: The instance folder when instance isolation is enabled, otherwise the .minecraft folder&#xA; · {java}: The Java folder used by the game&#xA;&#xA;The following replacement tokens are also supported:&#xA; · {user}: Username&#xA; · {login}: Login method&#xA; · {uuid}: Player UUID&#xA; · {name}: Instance name&#xA; · {date}, {time}: System date and time&#xA; · {version}: Vanilla game version&#xA;&#xA;Examples:&#xA; · sh "{verpath}test.sh": Run test.sh in the instance folder (or chmod +x it and run "{verpath}test.sh" directly)&#xA; · "{java}/java" -jar "{verpath}test.jar": Use the game's Java to run test.jar in the instance folder&#xA; · xdg-open "{verindie}options.txt": Open the instance settings file with the default application (use open instead on macOS)&#xA;&#xA;It is recommended to wrap paths in double quotes to avoid launch failures caused by spaces in them.&#xA;When the command is executed, the working directory is the current .minecraft folder.</sys:String>
++    <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.ToolTip">Execute a specific command or program before Minecraft launches. The syntax is the same as Windows Command Prompt.&#xA;&#xA;The following replacement tokens can be used for relative paths (paths all end with \):&#xA; · {path}: The folder containing PCL CE's exe file&#xA; · {minecraft}: The .minecraft folder&#xA; · {verpath}: Instance folder (.minecraft\versions\instance_name\)&#xA; · {verindie}: Same as the instance folder when instance isolation is enabled; otherwise same as the .minecraft folder&#xA; · {java}: The Java folder used by the game&#xA;&#xA;The following replacement tokens are also supported:&#xA; · {user}: Username&#xA; · {login}: Login method&#xA; · {uuid}: Player UUID&#xA; · {name}: Instance name&#xA; · {date}, {time}: System time&#xA; · {version}: Vanilla game version&#xA;&#xA;Examples:&#xA; · "{verpath}test.exe": Run test.exe in the instance folder&#xA; · "{java}java.exe" -jar "{verpath}test.jar": Use Java to run test.jar in the instance folder&#xA; · notepad "{verindie}options.txt": Open the instance settings file with Notepad&#xA;&#xA;It is recommended to wrap paths in double quotes to avoid launch failures caused by spaces in the path.&#xA;When the command is executed, the working directory is the current .minecraft folder.</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.Wait">Wait for command completion before continuing launch</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.Renderer.DirectX12">DirectX 12 (d3d12)</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.Renderer.GameDefault">Game default</sys:String>
+@@ -2898,10 +2882,10 @@
+     <sys:String x:Key="Setup.Launch.Options.IpStack.JavaDefault">Java default</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.IpStack.Label">IP protocol preference</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.IpStack.ToolTip">Set the Minecraft IP protocol preference through JVM arguments.&#xA;In general, IPv4 preferred is recommended to ensure that the PCL CE lobby works properly.&#xA;If you need manual IPv6 networking, you can choose another option.&#xA;&#xA;IPv4 preferred: -Djava.net.preferIPv4Stack=true&#xA;Default: no extra arguments&#xA;IPv6 preferred: -Djava.net.preferIPv6Stack=true</sys:String>
+-    <sys:String x:Key="Setup.Launch.Options.MsAuth.AuthorizationCode">Authorization Code Flow</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.MsAuth.DeviceCode">Device Code Flow</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.MsAuth.Label">Microsoft login method</sys:String>
+-    <sys:String x:Key="Setup.Launch.Options.MsAuth.ToolTip">The Authorization Code Flow opens the Microsoft sign-in page in your browser and returns to the launcher automatically after you sign in, which is simpler.&#xA;The Device Code Flow asks you to enter a code on a web page, but lets you authenticate on any device with a web browser.&#xA;If you encounter issues with the Authorization Code Flow, try using the Device Code Flow.&#xA;If you are temporarily logging in on a public computer, Device Code Flow is recommended.</sys:String>
++    <sys:String x:Key="Setup.Launch.Options.MsAuth.ToolTip">The Web Account Manager has a simpler Microsoft login flow, while the Device Code Flow allows you to authenticate on any device with a web browser.&#xA;If you encounter issues with the Web Account Manager, try using the Device Code Flow.&#xA;If you are temporarily logging in on a public computer, Device Code Flow is recommended.&#xA;&#xA;Due to issues with some dependencies, this option is temporarily forced to Device Code Flow.</sys:String>
++    <sys:String x:Key="Setup.Launch.Options.MsAuth.WebManager">Web Account Manager (temporarily forced to Device Code Flow)</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.Priority.AboveNormal">High (prioritizes game performance, but may cause other programs to lag)</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.Priority.BelowNormal">Low (prioritizes other programs, but may cause the game to lag; suitable for running in the background)</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.Priority.High">Very high (use with caution, may severely impact other programs)</sys:String>
+@@ -2986,89 +2970,6 @@
+     <sys:String x:Key="Setup.Log.Clear.Success">Log files cleaned successfully!</sys:String>
+     <sys:String x:Key="Setup.Log.ClearHistory">Clear historical logs</sys:String>
+     <sys:String x:Key="Setup.Log.CurrentSuffix">{0} (current)</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Collecting">Collecting device information...</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Copy">Copy to clipboard</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export">Export as TXT</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.Failed">Failed to save device information</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.Filter">PCL CE device information|*.txt</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.SaveTitle">Export device information</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.Success">Device information saved!</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Administrator">Administrator</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Architecture">System architecture</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.AvailableMemory">Available memory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ClrVersion">CLR version</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.CodePage">Default code page</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.CommandLine">Command line</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.CpuName">CPU model</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Culture">Format culture</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.BiosVersion">BIOS</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DataDisk">Data directory free space</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DeviceModel">Device model</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GameDirectory">Game directory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GameDisk">Game directory free space</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuCodename">Core codename</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.IPv6">IPv6 support</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Kernel">Kernel</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OsBuild">System build</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.PhysicalCores">Physical cores</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.SystemUptime">System uptime</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Device">Device</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Storage">Storage</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.DiskFree">{0} GiB free of {1} GiB</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.IPv6.Public">Public</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.IPv6.Rfc4193">Unique local</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.IPv6.Unavailable">Unavailable</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DataDirectory">Data directory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DesktopEnvironment">Desktop environment</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayCount">Display count</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayName">Display {0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayProtocol">Display protocol</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayResolution">Resolution</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayScaling">Scaling</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayWorkArea">Work area</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DotNetRuntime">.NET runtime</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Dpi">UI DPI</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ExecutablePath">Executable</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuDriver">Driver version</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuMemory">VRAM</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuName">Graphics card {0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuNone">No graphics device detected</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Graphics">Graphics</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Is64Bit">64-bit system</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LauncherId">Launcher ID</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LauncherVersion">Launcher version</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LogDirectory">Log directory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LogicalProcessors">Logical processors</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.MachineName">Device name</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.MemoryUsage">Memory usage</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OperatingSystem">Operating system</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OsDescription">System description</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OsVersion">System version</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.PackageKind">Installation type</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.PackageKindPortable">Portable</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ProcessArchitecture">Process architecture</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ProcessMemory">Process memory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.TimeZone">Time zone</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.TotalMemory">Physical memory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.UiLanguage">UI language</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Uptime">Uptime</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Display">Display</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Graphics">Graphics</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Launcher">Launcher</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Memory">Memory</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.OperatingSystem">Operating system</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Overview">Overview</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Processor">Processor</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Runtime">Runtime</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Summary.Caption">Current device</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Summary.DeviceLine">PCL CE {0} · {1}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Summary.HardwareLine">{0} · {1}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Text.CapturedAt">Generated at: {0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Text.Header">PCL CE device information</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Text.LauncherVersion">Launcher version: {0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Title">Device information</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.None">None</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.PrimarySuffix"> (primary)</sys:String>
+     <sys:String x:Key="Setup.Log.Export">Export log</sys:String>
+     <sys:String x:Key="Setup.Log.ExportAll">Export all logs</sys:String>
+     <sys:String x:Key="Setup.Log.ExportFailed">Failed to save log</sys:String>
+@@ -3144,10 +3045,6 @@
+     <sys:String x:Key="Setup.Misc.System.ImportSettings.SelectTitle">Select config file</sys:String>
+     <sys:String x:Key="Setup.Misc.System.ImportSettings.Success.Message">Settings imported successfully! Please restart PCL CE to apply them...</sys:String>
+     <sys:String x:Key="Setup.Misc.System.ImportSettings.Success.Restart">Restart</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints">Reset hint states</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints.Title">Confirm reset</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints.Message">Reset all hint states? PCL will restart and this cannot be undone.</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints.Confirm">Confirm and restart</sys:String>
+     <sys:String x:Key="Setup.Misc.System.MaxLogLines">Real-time log lines</sys:String>
+     <sys:String x:Key="Setup.Misc.System.MaxLogLines.ToolTip">Maximum number of lines displayed in the real-time log feature. Old logs are automatically deleted when exceeded.</sys:String>
+     <sys:String x:Key="Setup.Misc.System.MaxLogLines.Unlimited">Unlimited</sys:String>
+@@ -3189,25 +3086,13 @@
+     <sys:String x:Key="Setup.Ui.Background.ColorOverlay">Overlay colored background</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.ContentAdapt">Adaptive</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.NoAvailableContent">No available background detected!</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.OpenFolder.ToolTip">Put background images or videos in this folder. PCL CE will randomly load one each time it starts.</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.OpenFolder.ToolTip">Put background images in this folder. PCL CE will randomly load one each time it starts.</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.Refresh">Refresh</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.Refresh.Success">The background has been refreshed: {0}</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Refresh.ToolTip">Randomly load a background image or video from this folder</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.Refresh.ToolTip">Randomly load a background image from this folder</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.Title">Backgrounds</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.TitleDefault">Background content</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.TitleWithCount">Background content ({0})</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg">FFmpeg path</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Hint">Auto-detect</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.ToolTip">Leave empty to detect PATH, PCL/ffmpeg and common installation locations automatically</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Browse">Browse...</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Detect">Detect</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Available">FFmpeg detected: {0}</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.NotFound">FFmpeg was not found, so video backgrounds cannot be played. Install FFmpeg, add it to PATH, or specify its path.</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Invalid">The specified FFmpeg cannot be run: {0}</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.ServiceUnavailable">The external command service is unavailable, so FFmpeg cannot be detected.</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.FileFilter">FFmpeg executable|ffmpeg*|All files|*</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.SelectTitle">Select FFmpeg executable</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Refresh.Failed">Failed to refresh the background content. See the log for details.</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.TitleDefault">Background image</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.TitleWithCount">Background images ({0})</sys:String>
+ 
+     <!-- Setup.Ui.Background.Suit -->
+ 
+@@ -3226,11 +3111,7 @@
+ 
+     <!-- Setup.Ui.Basic -->
+ 
+-    <sys:String x:Key="Setup.Ui.Basic.AdvancedMaterial">Advanced material</sys:String>
+-    <sys:String x:Key="Setup.Ui.Basic.AdvancedMaterial.ToolTip">When enabled, blur effects will be applied to some transparent areas, such as cards.&#xA;Note that this feature consumes significant GPU resources and may cause lag!</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.BlueHint">Blue, blue, and more blue! Want to escape from the blue dilemma? Use the official snapshot build!</sys:String>
+-    <sys:String x:Key="Setup.Ui.Basic.BlurRadius">Blur radius</sys:String>
+-    <sys:String x:Key="Setup.Ui.Basic.BlurRadius.ToolTip">Sets the sampling radius of the blur effect. Larger values produce stronger blur.</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.GetSnapshot">Get official snapshot build</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.LockWindow">Lock launcher size</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.Opacity">Opacity</sys:String>
+@@ -3246,7 +3127,6 @@
+     <sys:String x:Key="Setup.Ui.FeatureHide.SubInstance">"Properties" subpages</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.SubSetup">"Settings" subpages</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.SubTools">"Tools" subpages</sys:String>
+-    <sys:String x:Key="Setup.Ui.FeatureHide.SubDownload">"Download" subpages</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.TemporaryHint">Press F12 to disable feature hiding settings temporarily. Do not forget it or you will not be able to change the settings back...</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Title">Feature hiding</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.TitleTemporarilyDisabled">Feature hiding (disabled temporarily, press F12 to re-enable)</sys:String>
+@@ -3264,7 +3144,6 @@
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.GameManage">Management</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.InstanceSelect">Selection</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.InstanceSelect.ToolTip">Hide the selection and properties buttons below the Launch button.</sys:String>
+-    <sys:String x:Key="Setup.Ui.FeatureHide.Item.Installation">Installers</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.Java">Java</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.Language">Language</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.Launch">Launch</sys:String>
+@@ -3336,10 +3215,6 @@
+     <sys:String x:Key="Setup.Ui.Logo.ClearImage">Clear the icon</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.Image">Icon</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.LeftAlign">Align left</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle">macOS title bar style</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle.OnlyMacOS">This option is only available on macOS.</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle.Separate">Separate</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle.Unified">Unified</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.None">None</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.Text">Text</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.TextLabel">Text</sys:String>
+@@ -3369,13 +3244,6 @@
+     <sys:String x:Key="Setup.Ui.Theme.Color.CatBlue">LTCat Blue</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Color.CrashBlue">Crash Blue</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Color.Hmcl">HMCL</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Color.Custom">Custom</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Hue">Hue</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Sv">Saturation &amp; value</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Saturation">Saturation</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Lightness">Lightness</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.HueDelta">Hue gradient</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.TitleBarGradient">Title bar gradient</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Color.SkyBlue">Sky Blue</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Dark">Dark</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.DarkColor">Dark theme color</sys:String>
+@@ -3383,15 +3251,7 @@
+     <sys:String x:Key="Setup.Ui.Theme.FollowSystem">Follow system</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Light">Light</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.LightColor">Light theme color</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Title">Theme &amp; colors</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Appearance.Title">Appearance</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Theme">Theme</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Theme.ToolTip">The launcher's theme color. Each appearance mode can have its own theme.</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Mode.Light">Light mode</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Mode.Dark">Dark mode</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Palette">Theme palette</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Title">Custom colors</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.InvalidColor">Invalid color format</sys:String>
++    <sys:String x:Key="Setup.Ui.Theme.Title">Theme</sys:String>
+ 
+     <!-- Setup.Update -->
+ 
+@@ -3410,6 +3270,27 @@
      <sys:String x:Key="Setup.Update.Error.NetworkFailed">Unable to retrieve latest version information. Please check your network connection.</sys:String>
      <sys:String x:Key="Setup.Update.Install">Download and install</sys:String>
      <sys:String x:Key="Setup.Update.Flatpak">Update through Flatpak or software center</sys:String>
@@ -802,6 +1679,11 @@ index 2f1b019..c356ff7 100644
 +    <sys:String x:Key="Setup.Update.Fork.Download.Zip">Download fork zip</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Download.Page">Open fork download page</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Download.Exe">Download fork exe</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">Failed to download the fork update. Check your network and retry.</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">Fork update failed hash verification; the download may be incomplete. Please retry.</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Retry">Retry download</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Progress">Downloading {0}%</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Install">Install fork update</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Desc.New">A new fork build is available, published {0}</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Desc.Latest">Fork build is up to date (published {0})</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Changelog.View">View fork changelog</sys:String>
@@ -813,11 +1695,108 @@ index 2f1b019..c356ff7 100644
      <sys:String x:Key="Setup.Update.OpenDownload">Open download page</sys:String>
      <sys:String x:Key="Setup.Update.Latest">Already up to date</sys:String>
      <sys:String x:Key="Setup.Update.MirrorChyanCdk.Get">Get CDK</sys:String>
+@@ -3519,7 +3400,6 @@
+     <sys:String x:Key="Tools.GameLink.Error.ServerMessage">A lobby server error occurred.&#xA;&#xA;Original error:&#xA;{0}</sys:String>
+     <sys:String x:Key="Tools.GameLink.Error.UpdateRequired">Please update to the latest PCL CE to use lobby features.</sys:String>
+     <sys:String x:Key="Tools.GameLink.Eula.Disabled">Lobby feature disabled!</sys:String>
+-    <sys:String x:Key="Tools.GameLink.Eula.NotAccepted">You haven't accepted the lobby terms yet</sys:String>
+     <sys:String x:Key="Tools.GameLink.Eula.RevokeConfirm">Are you sure you want to revoke the lobby agreement authorization?</sys:String>
+     <sys:String x:Key="Tools.GameLink.Eula.RevokeTitle">Revoke authorization</sys:String>
+     <sys:String x:Key="Tools.GameLink.Exit.ConfirmMessage">Are you sure you want to exit the lobby?</sys:String>
+@@ -3836,10 +3716,8 @@
+     <sys:String x:Key="PageLaunch.Login.SkinUpload.Unavailable">This account does not support skin changes</sys:String>
+     <sys:String x:Key="Select.Instance.Delete.RecycleBinUnavailable">Recycle bin is unavailable; files will be permanently deleted</sys:String>
+     <sys:String x:Key="Tools.GameLink.Unavailable.NatTest">NAT test is unavailable</sys:String>
+-    <sys:String x:Key="Setup.Ui.Error.BackgroundVideoUnsupported">Failed to refresh the background. The video cannot be decoded. Make sure the file is intact, or re-encode it to a common format and try again.</sys:String>
++    <sys:String x:Key="Setup.Ui.Error.BackgroundVideoUnsupported">Failed to refresh the background. The video may not be encoded as H.264 (AVC). Re-encode it as H.264 (AVC) and try again.</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.ImageLoadFailed">Failed to load the image, trying to play the file as a video: {0}</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.PauseVideo">Pause video backgrounds while an instance is running</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.PauseVideo.ToolTip">If enabled, the background cannot be refreshed while the game is running</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.HardwareAcceleration">Use hardware-accelerated decoding for video backgrounds</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.HardwareAcceleration.ToolTip">Prefer FFmpeg hardware decoding to reduce CPU usage. Falls back to software decoding when unavailable. Hardware decoding may increase VRAM usage.</sys:String>
+ </ResourceDictionary>
 diff --git a/PCL.Localization/Languages/zh-CN.axaml b/PCL.Localization/Languages/zh-CN.axaml
-index a0cb3eb..7078a53 100644
+index c0e6a11..1436997 100644
 --- a/PCL.Localization/Languages/zh-CN.axaml
 +++ b/PCL.Localization/Languages/zh-CN.axaml
-@@ -2600,15 +2600,19 @@
+@@ -24,8 +24,7 @@
+     <sys:String x:Key="Application.EnvironmentWarning.System32Bit">- 当前系统为 32 位，不受 PCL CE 和新版 Minecraft 支持，非常建议重装为 64 位系统后再进行游戏</sys:String>
+     <sys:String x:Key="Application.EnvironmentWarning.TempFolder">- PCL CE 正在临时目录运行，请将 PCL CE 从压缩包中解压之后再使用，否则可能导致游戏存档或设置丢失</sys:String>
+     <sys:String x:Key="Application.EnvironmentWarning.Title">环境警告</sys:String>
+-    <sys:String x:Key="Application.EnvironmentWarning.WindowsVersion">- Windows 版本不满足推荐要求，推荐至少 Windows 10 21H2，建议考虑升级 Windows</sys:String>
+-    <sys:String x:Key="Application.EnvironmentWarning.MacOsVersion">- macOS 版本不满足推荐要求，推荐至少 macOS 15 Sequoia，建议考虑升级 macOS</sys:String>
++    <sys:String x:Key="Application.EnvironmentWarning.WindowsVersion">- Windows 版本不满足推荐要求，推荐至少 Windows 10 1809，建议考虑升级 Windows 系统</sys:String>
+     <sys:String x:Key="Application.InitializationError.Path">PCL CE 所在路径：{0}</sys:String>
+     <sys:String x:Key="Application.InitializationError.PathUnavailable">获取失败</sys:String>
+     <sys:String x:Key="Application.InitializationError.Title">PCL CE 初始化错误</sys:String>
+@@ -61,16 +60,8 @@
+ 
+     <!-- Main.Menu -->
+ 
+-    <sys:String x:Key="Main.Menu.About">关于 PCL CE</sys:String>
+-    <sys:String x:Key="Main.Menu.CloseWindow">关闭窗口</sys:String>
+     <sys:String x:Key="Main.Menu.Help">帮助</sys:String>
+-    <sys:String x:Key="Main.Menu.Hide">隐藏 PCL CE</sys:String>
+-    <sys:String x:Key="Main.Menu.HideOthers">隐藏其他</sys:String>
+     <sys:String x:Key="Main.Menu.Minimize">最小化</sys:String>
+-    <sys:String x:Key="Main.Menu.Quit">退出 PCL CE</sys:String>
+-    <sys:String x:Key="Main.Menu.Settings">设置…</sys:String>
+-    <sys:String x:Key="Main.Menu.ShowAll">全部显示</sys:String>
+-    <sys:String x:Key="Main.Menu.Window">窗口</sys:String>
+ 
+     <!-- Common.Action -->
+ 
+@@ -1023,7 +1014,7 @@
+     <sys:String x:Key="Instance.Overall.Script.ExportFailed">导出启动脚本失败</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.Exporting">正在导出启动脚本……</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.ExportingWarning">正在导出启动脚本……（注意，使用脚本启动可能会导致登录失效！）</sys:String>
+-    <sys:String x:Key="Instance.Overall.Script.FileFilter">启动脚本(*{0})|*{0}</sys:String>
++    <sys:String x:Key="Instance.Overall.Script.FileFilter">批处理文件(*.bat)|*.bat</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.SelectSaveTitle">选择脚本保存位置</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.WaitForLaunchTask">请在当前启动任务结束后再试！</sys:String>
+     <sys:String x:Key="Instance.Overall.Shortcuts.InstanceFolder">实例文件夹</sys:String>
+@@ -1460,8 +1451,7 @@
+     <sys:String x:Key="Instance.Setup.Advanced.IgnoreJavaCompatibility">忽略 Java 兼容性警告</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.IgnoreJavaCompatibility.ToolTip">如果手动选择了与当前实例不兼容的 Java，则自动跳过兼容性警告弹窗，强制使用手动选择的 Java。</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.JvmArgs.ToolTip">启动 Minecraft 时使用的额外 JVM 参数，在没有确定把握的情况下请不要尝试修改。&#xA;支持 Minecraft 实例 JSON 中的字符串替换标记，例如 ${library_directory}。&#xA;&#xA;若留空，则跟随全局设置的值。</sys:String>
+-    <sys:String x:Key="Instance.Setup.Advanced.PreLaunchCommand.ToolTip">该项不会覆盖全局设置：启动时会先执行全局设置的命令，再执行实例设置的命令。&#xA;&#xA;在 MC 启动前执行特定命令或程序，语法与 Windows 的命令提示符一致。&#xA;&#xA;可以使用以下替换标记实现相对路径（{verpath}、{verindie}、{minecraft} 以 \ 结尾；{path}、{java} 不以 \ 结尾，拼接时需自行补上）：&#xA; · {path}：PCL CE 的运行目录&#xA; · {minecraft}：.minecraft 文件夹&#xA; · {verpath}：实例文件夹（.minecraft\versions\实例名\）&#xA; · {verindie}：开启实例隔离时等同版本文件夹，未开启时等同 .minecraft 文件夹&#xA; · {java}：游戏运行时的 Java 文件夹&#xA;&#xA;除此之外，也支持以下替换标记：&#xA; · {user}：玩家名字&#xA; · {login}：玩家的登录方式&#xA; · {uuid}：玩家的 UUID&#xA; · {name}：游戏实例名&#xA; · {date}、{time}：当前的系统时间&#xA; · {version}：游戏对应的原版版本号&#xA;&#xA;例如：&#xA; · "{verpath}test.exe" ：运行实例文件夹下的 test.exe 程序&#xA; · "{java}\java.exe" -jar "{verpath}test.jar" ：用游戏所用的 Java 运行实例文件夹下的 test.jar&#xA; · notepad "{verindie}options.txt" ：使用记事本打开该实例的设置文件&#xA;&#xA;涉及路径的操作最好都打上双引号，以避免路径中的空格导致运行失败。&#xA;执行命令时，命令行所在的目录是当前的 .minecraft 文件夹。</sys:String>
+-    <sys:String x:Key="Instance.Setup.Advanced.PreLaunchCommand.ToolTip.Posix">该项不会覆盖全局设置：启动时会先执行全局设置的命令，再执行实例设置的命令。&#xA;&#xA;在 MC 启动前执行特定命令或程序，使用 POSIX Shell 语法。路径以 / 分隔，Java 可通过 "{java}/java" 引用。&#xA;&#xA;可以使用以下替换标记实现相对路径（{verpath}、{verindie}、{minecraft} 以 / 结尾；{path}、{java} 不以 / 结尾，拼接时需自行补上）：&#xA; · {path}：PCL CE 的运行目录&#xA; · {minecraft}：.minecraft 文件夹&#xA; · {verpath}：实例文件夹&#xA; · {verindie}：开启实例隔离时等同实例文件夹，未开启时等同 .minecraft 文件夹&#xA; · {java}：游戏运行时的 Java 文件夹&#xA;&#xA;除此之外，也支持以下替换标记：&#xA; · {user}：玩家名字&#xA; · {login}：玩家的登录方式&#xA; · {uuid}：玩家的 UUID&#xA; · {name}：游戏实例名&#xA; · {date}、{time}：当前的系统时间&#xA; · {version}：游戏对应的原版版本号&#xA;&#xA;例如：&#xA; · sh "{verpath}test.sh" ：运行实例文件夹下的 test.sh 脚本（直接执行需先 chmod +x）&#xA; · "{java}/java" -jar "{verpath}test.jar" ：用游戏所用的 Java 运行实例文件夹下的 test.jar&#xA; · xdg-open "{verindie}options.txt" ：用系统默认程序打开该实例的设置文件（macOS 上为 open）&#xA;&#xA;涉及路径的操作最好都打上双引号，以避免路径中的空格导致运行失败。&#xA;执行命令时，命令行所在的目录是当前的 .minecraft 文件夹。</sys:String>
++    <sys:String x:Key="Instance.Setup.Advanced.PreLaunchCommand.ToolTip">该项不会覆盖全局设置：启动时会先执行全局设置的命令，再执行实例设置的命令。&#xA;&#xA;在 MC 启动前执行特定命令或程序，语法与 Windows 的命令提示符一致。&#xA;&#xA;可以使用以下替换标记实现相对路径（路径均以 \ 结尾）：&#xA; · {path}：PCL CE 的 exe 文件所在的文件夹&#xA; · {minecraft}：.minecraft 文件夹&#xA; · {verpath}：实例文件夹（.minecraft\versions\实例名\）&#xA; · {verindie}：开启实例隔离时等同版本文件夹，未开启时等同 .minecraft 文件夹&#xA; · {java}：游戏运行时的 Java 文件夹&#xA;&#xA;除此之外，也支持以下替换标记：&#xA; · {user}：玩家名字&#xA; · {login}：玩家的登录方式&#xA; · {uuid}：玩家的 UUID&#xA; · {name}：游戏实例名&#xA; · {date}、{time}：当前的系统时间&#xA; · {version}：游戏对应的原版版本号&#xA;&#xA;例如：&#xA; · "{verpath}test.exe" ：运行实例文件夹下的 test.exe 程序&#xA; · "{java}java.exe" -jar "{verpath}test.jar" ：用 Java 运行实例文件夹下的 test.jar&#xA; · notepad "{verindie}options.txt" ：使用记事本打开该实例的设置文件&#xA;&#xA;涉及路径的操作最好都打上双引号，以避免路径中的空格导致运行失败。&#xA;执行命令时，命令行所在的目录是当前的 .minecraft 文件夹。</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.UseDebugLog4j">使用调试级别 log4j 配置文件</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.UseDebugLog4j.Message">本选项会修改游戏日志级别修改为最低，大量日志输出会消耗大量磁盘空间并可能影响游戏性能。这也可能带来一定安全风险。如果你不知道你在做什么，不要修改此选项！&#xA;你确定要继续修改吗？</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.UseGlobalProxy">跟随启动器网络代理设置</sys:String>
+@@ -1565,13 +1555,6 @@
+     <sys:String x:Key="Launch.Account.Auth.OAuth.CallbackHandleFailed">处理回调出错</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.OAuth.CallbackParseFailed">回调参数解析出错</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.OAuth.CallbackReadFailed">读取回调内容出错</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.CloseBlocked">浏览器不允许此页面自行关闭，请手动关闭此标签页。</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.ErrorTitle">出现错误</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Failed">授权失败，请返回启动器重试。</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.StatusFetchFailed">获取授权结果失败（HTTP {0}）。</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Success">已完成登录授权，现在可以安全关闭浏览器窗口。</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Title">授权结果已返回</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Welcome">欢迎回来，{0}！</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.OAuth.ProfileFetchFailed">获取用户信息失败，请尝试重新登录</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.OAuthLogin">开始 OAuth 登录</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.Password">密码</sys:String>
+@@ -1584,8 +1567,6 @@
+ 
+     <!-- Launch.Account.LoginDialog -->
+ 
+-    <sys:String x:Key="Launch.Account.LoginDialog.BrowserCompleted">授权结果已发送至启动器，现在可以关闭此页面。</sys:String>
+-    <sys:String x:Key="Launch.Account.LoginDialog.BrowserInstructions">已在浏览器中打开 Microsoft 登录页面，请在网页中完成登录。&#xA;&#xA;登录完成后启动器会自动继续。如果网页没有打开或加载失败，请点击 [重新打开网页]。</sys:String>
+     <sys:String x:Key="Launch.Account.LoginDialog.CopyCode">复制代码</sys:String>
+     <sys:String x:Key="Launch.Account.LoginDialog.Error.Init">正版验证弹窗初始化失败</sys:String>
+     <sys:String x:Key="Launch.Account.LoginDialog.Error.Load">正版验证弹窗加载失败</sys:String>
+@@ -1790,7 +1771,6 @@
+     <sys:String x:Key="Launch.Skin.Cape.Name.MoonlightTrail">Moonlight Trail 披风</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.Pan">薄煎饼披风</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.PurpleHeart">紫色心形披风</sys:String>
+-    <sys:String x:Key="Launch.Skin.Cape.Name.SnowGolem">雪傀儡披风</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.Translator">Crowdin 翻译者披风</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.TranslatorChinese">Crowdin 中文翻译者披风</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.Twisted">扭曲披风</sys:String>
+@@ -2620,15 +2600,19 @@
      <sys:String x:Key="Setup.About.SpecialThanks.GoBlog">转到博客</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.Info.Bmclapi">提供 BMCLAPI 镜像源和 Forge 安装工具，详见 https://bmclapi.bangbang93.com</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.Info.Cloud">提供了 PCL CE 的相关云服务</sys:String>
@@ -837,7 +1816,241 @@ index a0cb3eb..7078a53 100644
      <sys:String x:Key="Setup.About.SpecialThanks.Name.Yunmoan">云默安 @ 至远光辉</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.Name.Z0z0r4">z0z0r4</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.OpenMcmod">打开百科</sys:String>
-@@ -3266,6 +3270,22 @@
+@@ -2839,7 +2823,8 @@
+     <sys:String x:Key="Setup.Launch.Advanced.DisableCrashAnalysis">禁用自动崩溃分析</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableCrashAnalysis.ToolTip">启用后，游戏崩溃时将不再自动弹出崩溃分析页面。</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableJlw">禁用 Java Launch Wrapper</sys:String>
+-    <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.UnsupportedNoticeToolTip">在启动游戏时不使用 Java Launch Wrapper 进行包装。&#xA;JLW 仅支持 Windows x86/x64 平台，因此已被强制禁用。</sys:String>
++    <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.Arm64Notice">在启动游戏时不使用 Java Wrapper 进行包装。&#xA;由于系统为 ARM64 架构，Java Wrapper 已被强制禁用。</sys:String>
++    <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.Arm64ToolTip">在启动游戏时不使用 Java Wrapper 进行包装。&#xA;由于系统为 ARM64 架构，Java Wrapper 已被强制禁用。</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.ToolTip">PCL CE 会使用 Java Launch Wrapper 来修复老版本 Java 在中文路径下无法启动的问题。&#xA;如果这被反作弊拦截，或遇到其他问题，也可以将其关闭。</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableLF">禁用 LegacyFix</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableLF.ToolTip">PCL CE 会在启动 1.5.x 及以下版本时使用 LegacyFix 来改善老版本游戏体验和修复兼容性问题。</sys:String>
+@@ -2856,8 +2841,7 @@
+     <sys:String x:Key="Setup.Launch.Advanced.LockMemory.ToolTip">启用后，启动器会额外追加 -Xms 参数并令其等于最大堆 -Xmx，从而固定堆大小。这会隐式禁用堆内存归还（Uncommit），减少操作系统取消映射/重新分配内存页带来的延迟抖动，也有利于 ZGC 的回收预测。代价是游戏全程会占用接近最大分配的内存。</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.MoreInInstanceSetup">你还可以在实例独立设置中找到更多高级启动选项。</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand">启动前执行命令</sys:String>
+-    <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.ToolTip">在 MC 启动前执行特定命令或程序，语法与 Windows 的命令提示符一致。&#xA;&#xA;可以使用以下替换标记实现相对路径（{verpath}、{verindie}、{minecraft} 以 \ 结尾；{path}、{java} 不以 \ 结尾，拼接时需自行补上）：&#xA; · {path}：PCL CE 的运行目录&#xA; · {minecraft}：.minecraft 文件夹&#xA; · {verpath}：实例文件夹（.minecraft\versions\实例名\）&#xA; · {verindie}：开启实例隔离时等同实例文件夹，未开启时等同 .minecraft 文件夹&#xA; · {java}：游戏运行时的 Java 文件夹&#xA;&#xA;除此之外，也支持以下替换标记：&#xA; · {user}：玩家名字&#xA; · {login}：玩家的登录方式&#xA; · {uuid}：玩家的 UUID&#xA; · {name}：游戏实例名&#xA; · {date}、{time}：当前的系统时间&#xA; · {version}：游戏对应的原版版本号&#xA;&#xA;例如：&#xA; · "{verpath}test.exe" ：运行实例文件夹下的 test.exe 程序&#xA; · "{java}\java.exe" -jar "{verpath}test.jar" ：用游戏所用的 Java 运行实例文件夹下的 test.jar&#xA; · notepad "{verindie}options.txt" ：使用记事本打开该实例的设置文件&#xA;&#xA;涉及路径的操作最好都打上双引号，以避免路径中的空格导致运行失败。&#xA;执行命令时，命令行所在的目录是当前的 .minecraft 文件夹。</sys:String>
+-    <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.ToolTip.Posix">在 MC 启动前执行特定命令或程序，使用 POSIX Shell 语法。路径以 / 分隔，Java 可通过 "{java}/java" 引用。&#xA;&#xA;可以使用以下替换标记实现相对路径（{verpath}、{verindie}、{minecraft} 以 / 结尾；{path}、{java} 不以 / 结尾，拼接时需自行补上）：&#xA; · {path}：PCL CE 的运行目录&#xA; · {minecraft}：.minecraft 文件夹&#xA; · {verpath}：实例文件夹&#xA; · {verindie}：开启实例隔离时等同实例文件夹，未开启时等同 .minecraft 文件夹&#xA; · {java}：游戏运行时的 Java 文件夹&#xA;&#xA;除此之外，也支持以下替换标记：&#xA; · {user}：玩家名字&#xA; · {login}：玩家的登录方式&#xA; · {uuid}：玩家的 UUID&#xA; · {name}：游戏实例名&#xA; · {date}、{time}：当前的系统时间&#xA; · {version}：游戏对应的原版版本号&#xA;&#xA;例如：&#xA; · sh "{verpath}test.sh" ：运行实例文件夹下的 test.sh 脚本（直接执行需先 chmod +x）&#xA; · "{java}/java" -jar "{verpath}test.jar" ：用游戏所用的 Java 运行实例文件夹下的 test.jar&#xA; · xdg-open "{verindie}options.txt" ：用系统默认程序打开该实例的设置文件（macOS 上为 open）&#xA;&#xA;涉及路径的操作最好都打上双引号，以避免路径中的空格导致运行失败。&#xA;执行命令时，命令行所在的目录是当前的 .minecraft 文件夹。</sys:String>
++    <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.ToolTip">在 MC 启动前执行特定命令或程序，语法与 Windows 的命令提示符一致。&#xA;&#xA;可以使用以下替换标记实现相对路径（路径均以 \ 结尾）：&#xA; · {path}：PCL CE 的 exe 文件所在的文件夹&#xA; · {minecraft}：.minecraft 文件夹&#xA; · {verpath}：实例文件夹（.minecraft\versions\实例名\）&#xA; · {verindie}：开启实例隔离时等同实例文件夹，未开启时等同 .minecraft 文件夹&#xA; · {java}：游戏运行时的 Java 文件夹&#xA;&#xA;除此之外，也支持以下替换标记：&#xA; · {user}：玩家名字&#xA; · {login}：玩家的登录方式&#xA; · {uuid}：玩家的 UUID&#xA; · {name}：游戏实例名&#xA; · {date}、{time}：当前的系统时间&#xA; · {version}：游戏对应的原版版本号&#xA;&#xA;例如：&#xA; · "{verpath}test.exe" ：运行实例文件夹下的 test.exe 程序&#xA; · "{java}java.exe" -jar "{verpath}test.jar" ：用 Java 运行实例文件夹下的 test.jar&#xA; · notepad "{verindie}options.txt" ：使用记事本打开该实例的设置文件&#xA;&#xA;涉及路径的操作最好都打上双引号，以避免路径中的空格导致运行失败。&#xA;执行命令时，命令行所在的目录是当前的 .minecraft 文件夹。</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.Wait">等待命令执行完成后再继续启动</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.Renderer.DirectX12">DirectX12（d3d12）</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.Renderer.GameDefault">游戏默认</sys:String>
+@@ -2898,10 +2882,10 @@
+     <sys:String x:Key="Setup.Launch.Options.IpStack.JavaDefault">Java 默认</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.IpStack.Label">IP 协议偏好</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.IpStack.ToolTip">通过设置 Java 虚拟机参数来设置 MC 的 IP 协议版本偏好。&#xA;一般建议设置为 "IPv4 优先"，这能确保 PCL CE 大厅正常工作。&#xA;如果有手动 IPv6 联机等需要，可以选择其他选项。&#xA;&#xA;IPv4 优先：-Djava.net.preferIPv4Stack=true&#xA;默认：不添加额外参数&#xA;IPv6 优先：-Djava.net.preferIPv6Stack=true</sys:String>
+-    <sys:String x:Key="Setup.Launch.Options.MsAuth.AuthorizationCode">授权代码流</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.MsAuth.DeviceCode">设备代码流</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.MsAuth.Label">正版验证方式</sys:String>
+-    <sys:String x:Key="Setup.Launch.Options.MsAuth.ToolTip">授权代码流会在浏览器中打开 Microsoft 登录页面，登录完成后自动返回启动器，流程更为简单。&#xA;设备代码流需要在网页中输入授权码，但允许你在任意设备上打开网页进行验证。&#xA;如果使用授权代码流登录遇到问题，可以尝试使用设备代码流。&#xA;如果正在公共计算机上临时登录账号，推荐使用设备代码流。</sys:String>
++    <sys:String x:Key="Setup.Launch.Options.MsAuth.ToolTip">Web 账户管理器的正版验证流程更为简单，而设备代码流允许你在任意设备上打开网页进行验证。&#xA;如果使用 Web 账户管理器登录遇到问题，可以尝试使用设备代码流。&#xA;如果正在公共计算机上临时登录账号，推荐使用设备代码流。&#xA;&#xA;由于部分依赖组件存在较多问题，该选项暂时强制指定为设备代码流。</sys:String>
++    <sys:String x:Key="Setup.Launch.Options.MsAuth.WebManager">Web 账户管理器（暂时强制设备代码流）</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.Priority.AboveNormal">高（优先保证游戏运行，游戏性能更佳，但可能造成其他程序卡顿）</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.Priority.BelowNormal">低（优先保证其他程序运行，但可能让游戏卡顿，适合挂机时使用）</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.Priority.High">极高（谨慎使用，可能严重影响其他程序运行）</sys:String>
+@@ -2986,89 +2970,6 @@
+     <sys:String x:Key="Setup.Log.Clear.Success">清理日志文件成功！</sys:String>
+     <sys:String x:Key="Setup.Log.ClearHistory">清理历史日志</sys:String>
+     <sys:String x:Key="Setup.Log.CurrentSuffix">{0} (当前)</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Collecting">正在收集设备信息...</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Copy">复制到剪贴板</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export">导出为 TXT</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.Failed">设备信息保存失败</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.Filter">PCL CE 设备信息|*.txt</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.SaveTitle">导出设备信息</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.Success">设备信息保存成功！</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Administrator">管理员权限</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Architecture">系统架构</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.AvailableMemory">可用内存</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ClrVersion">CLR 版本</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.CodePage">默认代码页</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.CommandLine">命令行参数</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.CpuName">CPU 型号</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Culture">区域格式</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.BiosVersion">BIOS</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DataDisk">数据目录可用空间</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DeviceModel">设备型号</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GameDirectory">游戏目录</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GameDisk">游戏目录可用空间</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuCodename">核心代号</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.IPv6">IPv6 支持</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Kernel">内核</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OsBuild">系统构建</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.PhysicalCores">物理核心</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.SystemUptime">系统运行时长</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Device">设备</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Storage">存储</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.DiskFree">{0} GiB 可用 / {1} GiB</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.IPv6.Public">公网</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.IPv6.Rfc4193">唯一本地地址</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.IPv6.Unavailable">不可用</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DataDirectory">数据目录</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DesktopEnvironment">桌面环境</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayCount">显示器数量</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayName">显示器 {0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayProtocol">显示协议</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayResolution">分辨率</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayScaling">缩放比例</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayWorkArea">工作区</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DotNetRuntime">.NET 运行时</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Dpi">界面 DPI</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ExecutablePath">可执行文件</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuDriver">驱动版本</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuMemory">显存</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuName">显卡 {0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuNone">未检测到图形设备</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Graphics">图形设备</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Is64Bit">64 位系统</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LauncherId">识别码</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LauncherVersion">启动器版本</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LogDirectory">日志目录</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LogicalProcessors">逻辑处理器</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.MachineName">设备名称</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.MemoryUsage">内存占用</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OperatingSystem">操作系统</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OsDescription">系统描述</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OsVersion">系统版本</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.PackageKind">安装形态</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.PackageKindPortable">便携版</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ProcessArchitecture">进程架构</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ProcessMemory">进程内存</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.TimeZone">时区</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.TotalMemory">物理内存</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.UiLanguage">界面语言</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Uptime">运行时长</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Display">显示</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Graphics">图形设备</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Launcher">启动器</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Memory">内存</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.OperatingSystem">操作系统</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Overview">概览</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Processor">处理器</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Runtime">运行时</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Summary.Caption">当前设备</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Summary.DeviceLine">PCL CE {0} · {1}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Summary.HardwareLine">{0} · {1}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Text.CapturedAt">生成时间：{0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Text.Header">PCL CE 设备信息</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Text.LauncherVersion">启动器版本：{0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Title">设备信息</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.None">无</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.PrimarySuffix">（主显示器）</sys:String>
+     <sys:String x:Key="Setup.Log.Export">导出日志</sys:String>
+     <sys:String x:Key="Setup.Log.ExportAll">导出全部日志</sys:String>
+     <sys:String x:Key="Setup.Log.ExportFailed">日志保存失败</sys:String>
+@@ -3144,10 +3045,6 @@
+     <sys:String x:Key="Setup.Misc.System.ImportSettings.SelectTitle">选择配置文件</sys:String>
+     <sys:String x:Key="Setup.Misc.System.ImportSettings.Success.Message">配置导入成功！请重启 PCL CE 以应用配置……</sys:String>
+     <sys:String x:Key="Setup.Misc.System.ImportSettings.Success.Restart">重启</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints">重置提示状态</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints.Title">重置确认</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints.Message">是否要重置提示状态？该操作会重启 PCL 且不可撤销。</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints.Confirm">确定并重启</sys:String>
+     <sys:String x:Key="Setup.Misc.System.MaxLogLines">实时日志行数</sys:String>
+     <sys:String x:Key="Setup.Misc.System.MaxLogLines.ToolTip">实时日志功能中最大显示行数，超过该值会自动删除旧的日志。</sys:String>
+     <sys:String x:Key="Setup.Misc.System.MaxLogLines.Unlimited">无限制</sys:String>
+@@ -3189,25 +3086,13 @@
+     <sys:String x:Key="Setup.Ui.Background.ColorOverlay">叠加彩色背景</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.ContentAdapt">内容自适应方式</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.NoAvailableContent">未检测到可用背景内容！</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.OpenFolder.ToolTip">将背景图片或视频放到该文件夹，PCL CE 将会在每次打开时随机加载其中的一个</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.OpenFolder.ToolTip">将背景图片放到该文件夹，PCL CE 将会在每次打开时随机加载其中的一张图片</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.Refresh">刷新背景内容</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.Refresh.Success">背景内容已刷新：{0}</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Refresh.ToolTip">随机加载文件夹内的一个背景图片或视频</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.Refresh.ToolTip">随机加载文件夹内的一张背景图片</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.Title">背景内容</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.TitleDefault">背景内容</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.TitleWithCount">背景内容（{0} 个）</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg">FFmpeg 路径</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Hint">自动检测</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.ToolTip">留空时自动检测 PATH、PCL/ffmpeg 和常见安装位置</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Browse">浏览...</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Detect">检测</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Available">已检测到 FFmpeg：{0}</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.NotFound">未检测到 FFmpeg，无法播放视频背景。请安装 FFmpeg，或将 ffmpeg 加入 PATH，或指定其路径。</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Invalid">无法运行指定的 FFmpeg：{0}</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.ServiceUnavailable">外部命令服务未初始化，无法检测 FFmpeg</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.FileFilter">FFmpeg 可执行文件|ffmpeg*|所有文件|*</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.SelectTitle">选择 FFmpeg 可执行文件</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Refresh.Failed">刷新背景内容失败，请查看日志了解详情</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.TitleDefault">背景图片</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.TitleWithCount">背景图片（{0} 张）</sys:String>
+ 
+     <!-- Setup.Ui.Background.Suit -->
+ 
+@@ -3226,11 +3111,7 @@
+ 
+     <!-- Setup.Ui.Basic -->
+ 
+-    <sys:String x:Key="Setup.Ui.Basic.AdvancedMaterial">高级材质</sys:String>
+-    <sys:String x:Key="Setup.Ui.Basic.AdvancedMaterial.ToolTip">启用此功能后会在部分透明区域（例如卡片）实现模糊效果。&#xA;请注意，该功能会消耗大量 GPU 算力，并导致卡顿！</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.BlueHint">蓝色，蓝色，还是蓝色！想要逃离蓝色困境？请使用官方快照版！</sys:String>
+-    <sys:String x:Key="Setup.Ui.Basic.BlurRadius">模糊半径</sys:String>
+-    <sys:String x:Key="Setup.Ui.Basic.BlurRadius.ToolTip">设定模糊效果的采样半径，值越大模糊效果越强。</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.GetSnapshot">获取官方快照版</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.LockWindow">锁定启动器大小</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.Opacity">不透明度</sys:String>
+@@ -3246,7 +3127,6 @@
+     <sys:String x:Key="Setup.Ui.FeatureHide.SubInstance">子页面 实例设置</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.SubSetup">子页面 设置</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.SubTools">子页面 工具</sys:String>
+-    <sys:String x:Key="Setup.Ui.FeatureHide.SubDownload">子页面 下载</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.TemporaryHint">按 F12 即可暂时关闭功能隐藏设置。千万别忘了，要不然设置就改不回来了……</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Title">功能隐藏</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.TitleTemporarilyDisabled">功能隐藏（已暂时关闭，按 F12 以重新启用）</sys:String>
+@@ -3264,7 +3144,6 @@
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.GameManage">管理</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.InstanceSelect">实例管理</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.InstanceSelect.ToolTip">隐藏启动按钮下方的实例选择与实例设置入口。</sys:String>
+-    <sys:String x:Key="Setup.Ui.FeatureHide.Item.Installation">安装包</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.Java">Java</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.Language">语言</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.Launch">启动</sys:String>
+@@ -3336,10 +3215,6 @@
+     <sys:String x:Key="Setup.Ui.Logo.ClearImage">清空图片</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.Image">图片</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.LeftAlign">标题栏居左</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle">macOS 标题栏样式</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle.OnlyMacOS">此选项仅在 macOS 上生效。</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle.Separate">独立标题栏</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle.Unified">融入标题栏</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.None">无</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.Text">文本</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.TextLabel">标题栏文本</sys:String>
+@@ -3369,13 +3244,6 @@
+     <sys:String x:Key="Setup.Ui.Theme.Color.CatBlue">龙猫蓝</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Color.CrashBlue">死机蓝</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Color.Hmcl">HMCL</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Color.Custom">自定义</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Hue">色相</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Sv">饱和度与明度</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Saturation">饱和度</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Lightness">明度</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.HueDelta">色相渐变</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.TitleBarGradient">标题栏渐变</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Color.SkyBlue">天空蓝</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Dark">深色</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.DarkColor">深色配色</sys:String>
+@@ -3383,15 +3251,7 @@
+     <sys:String x:Key="Setup.Ui.Theme.FollowSystem">跟随系统</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Light">浅色</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.LightColor">浅色配色</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Title">主题与配色</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Appearance.Title">外观模式</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Theme">主题</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Theme.ToolTip">启动器的主题颜色，支持为每个外观模式单独设置主题。</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Mode.Light">浅色模式</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Mode.Dark">深色模式</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Palette">主题色阶</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Title">自定义配色</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.InvalidColor">颜色格式无效</sys:String>
++    <sys:String x:Key="Setup.Ui.Theme.Title">主题</sys:String>
+ 
+     <!-- Setup.Update -->
+ 
+@@ -3410,6 +3270,27 @@
      <sys:String x:Key="Setup.Update.Error.NetworkFailed">无法获取最新版本信息，请检查网络连接</sys:String>
      <sys:String x:Key="Setup.Update.Install">下载并安装</sys:String>
      <sys:String x:Key="Setup.Update.Flatpak">请通过 Flatpak 或软件中心更新</sys:String>
@@ -849,6 +2062,11 @@ index a0cb3eb..7078a53 100644
 +    <sys:String x:Key="Setup.Update.Fork.Download.Zip">下载改版压缩包</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Download.Page">打开改版下载页</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Download.Exe">下载改版 exe</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">下载改版更新失败，请检查网络后重试</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">改版更新文件校验失败，可能下载不完整，请重试</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Retry">重试下载</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Progress">正在下载 {0}%</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Install">安装改版更新</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Desc.New">发现新的改版版本，发布于 {0}</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Desc.Latest">改版已是最新（发布于 {0}）</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Changelog.View">查看改版更新日志</sys:String>
@@ -860,11 +2078,104 @@ index a0cb3eb..7078a53 100644
      <sys:String x:Key="Setup.Update.OpenDownload">打开下载页</sys:String>
      <sys:String x:Key="Setup.Update.Latest">已是最新版本</sys:String>
      <sys:String x:Key="Setup.Update.MirrorChyanCdk.Get">获取 CDK</sys:String>
+@@ -3519,7 +3400,6 @@
+     <sys:String x:Key="Tools.GameLink.Error.ServerMessage">与大厅服务器的连接出现错误。&#xA;&#xA;原始错误信息：&#xA;{0}</sys:String>
+     <sys:String x:Key="Tools.GameLink.Error.UpdateRequired">请更新到最新版 PCL CE 以使用大厅</sys:String>
+     <sys:String x:Key="Tools.GameLink.Eula.Disabled">联机功能已停用！</sys:String>
+-    <sys:String x:Key="Tools.GameLink.Eula.NotAccepted">你还未同意联机大厅说明与条款</sys:String>
+     <sys:String x:Key="Tools.GameLink.Eula.RevokeConfirm">你确定要撤销联机协议授权吗？</sys:String>
+     <sys:String x:Key="Tools.GameLink.Eula.RevokeTitle">撤销授权确认</sys:String>
+     <sys:String x:Key="Tools.GameLink.Exit.ConfirmMessage">你确定要退出大厅吗？</sys:String>
+@@ -3836,10 +3716,8 @@
+     <sys:String x:Key="PageLaunch.Login.SkinUpload.Unavailable">当前账户不支持更换皮肤</sys:String>
+     <sys:String x:Key="Select.Instance.Delete.RecycleBinUnavailable">回收站不可用，将永久删除</sys:String>
+     <sys:String x:Key="Tools.GameLink.Unavailable.NatTest">NAT 检测不可用</sys:String>
+-    <sys:String x:Key="Setup.Ui.Error.BackgroundVideoUnsupported">刷新背景内容失败。无法解码该视频，请确认文件完整，或使用转码工具转换为常见格式后再试。</sys:String>
++    <sys:String x:Key="Setup.Ui.Error.BackgroundVideoUnsupported">刷新背景内容失败。该视频文件可能并非 H.264（AVC）格式。请使用视频转码工具将其转码为 H.264（AVC）后再试。</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.ImageLoadFailed">图片加载失败，尝试将文件作为视频播放：{0}</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.PauseVideo">游戏启动后暂停视频背景，游戏退出后重新播放</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.PauseVideo.ToolTip">若启用此项设置，游戏时将无法刷新背景</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.HardwareAcceleration">视频背景使用硬件加速解码</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.HardwareAcceleration.ToolTip">优先使用 FFmpeg 硬件解码以降低 CPU 占用；硬件不可用时自动回退到软件解码。硬件解码可能增加显存占用。</sys:String>
+ </ResourceDictionary>
 diff --git a/PCL.Localization/Languages/zh-TW.axaml b/PCL.Localization/Languages/zh-TW.axaml
-index 6f88f13..05e716a 100644
+index fa44840..77b3107 100644
 --- a/PCL.Localization/Languages/zh-TW.axaml
 +++ b/PCL.Localization/Languages/zh-TW.axaml
-@@ -2541,15 +2541,19 @@
+@@ -24,8 +24,7 @@
+     <sys:String x:Key="Application.EnvironmentWarning.System32Bit">- 目前系統為 32 位元，不受 PCL CE 和新版 Minecraft 支援，強烈建議重灌為 64 位元系統後再進行遊戲</sys:String>
+     <sys:String x:Key="Application.EnvironmentWarning.TempFolder">- PCL CE 正在暫存資料夾執行，請將 PCL CE 從壓縮檔中解壓縮後再使用，否則可能導致遊戲存檔或設定遺失</sys:String>
+     <sys:String x:Key="Application.EnvironmentWarning.Title">環境警告</sys:String>
+-    <sys:String x:Key="Application.EnvironmentWarning.WindowsVersion">- Windows 版本低於建議需求；建議使用 Windows 10 21H2 或更新版本，並考慮升級 Windows</sys:String>
+-    <sys:String x:Key="Application.EnvironmentWarning.MacOsVersion">- macOS 版本低於建議需求；建議使用 macOS 15 Sequoia 或更新版本，並考慮升級 macOS</sys:String>
++    <sys:String x:Key="Application.EnvironmentWarning.WindowsVersion">- Windows 版本低於建議需求；建議使用 Windows 10 1809 或更新版本，並考慮升級 Windows</sys:String>
+     <sys:String x:Key="Application.InitializationError.Path">PCL CE 所在路徑：{0}</sys:String>
+     <sys:String x:Key="Application.InitializationError.PathUnavailable">取得失敗</sys:String>
+     <sys:String x:Key="Application.InitializationError.Title">PCL CE 初始化錯誤</sys:String>
+@@ -61,16 +60,8 @@
+ 
+     <!-- Main.Menu -->
+ 
+-    <sys:String x:Key="Main.Menu.About">關於 PCL CE</sys:String>
+-    <sys:String x:Key="Main.Menu.CloseWindow">關閉視窗</sys:String>
+     <sys:String x:Key="Main.Menu.Help">說明</sys:String>
+-    <sys:String x:Key="Main.Menu.Hide">隱藏 PCL CE</sys:String>
+-    <sys:String x:Key="Main.Menu.HideOthers">隱藏其他</sys:String>
+     <sys:String x:Key="Main.Menu.Minimize">最小化</sys:String>
+-    <sys:String x:Key="Main.Menu.Quit">結束 PCL CE</sys:String>
+-    <sys:String x:Key="Main.Menu.Settings">設定⋯</sys:String>
+-    <sys:String x:Key="Main.Menu.ShowAll">顯示全部</sys:String>
+-    <sys:String x:Key="Main.Menu.Window">視窗</sys:String>
+ 
+     <!-- Common.Action -->
+ 
+@@ -984,7 +975,7 @@
+     <sys:String x:Key="Instance.Overall.Script.ExportFailed">匯出啟動指令碼失敗</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.Exporting">正在匯出啟動指令碼……</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.ExportingWarning">正在匯出啟動指令碼……（注意，使用指令碼啟動可能會導致登入失效！）</sys:String>
+-    <sys:String x:Key="Instance.Overall.Script.FileFilter">啟動指令碼(*{0})|*{0}</sys:String>
++    <sys:String x:Key="Instance.Overall.Script.FileFilter">批次檔(*.bat)|*.bat</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.SelectSaveTitle">選擇指令碼儲存位置</sys:String>
+     <sys:String x:Key="Instance.Overall.Script.WaitForLaunchTask">請在目前啟動工作結束後再試！</sys:String>
+     <sys:String x:Key="Instance.Overall.Shortcuts.InstanceFolder">實例資料夾</sys:String>
+@@ -1416,8 +1407,7 @@
+     <sys:String x:Key="Instance.Setup.Advanced.IgnoreJavaCompatibility">忽略 Java 相容性警告</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.IgnoreJavaCompatibility.ToolTip">如果手動選擇了與目前實例不相容的 Java，則自動跳過相容性警告對話方塊，強制使用手動選擇的 Java。</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.JvmArgs.ToolTip">啟動 Minecraft 時使用的額外 JVM 參數，在沒有確定把握的情況下請不要嘗試修改。&#xA;支援 Minecraft 實例 JSON 中的字串取代標記，例如 ${library_directory}。&#xA;&#xA;若留空，則跟隨全域設定的值。</sys:String>
+-    <sys:String x:Key="Instance.Setup.Advanced.PreLaunchCommand.ToolTip">該項不會覆蓋全域設定：啟動時會先執行全域設定的指令，再執行實例設定的指令。&#xA;&#xA;在 Minecraft 啟動前執行特定指令或程式，語法與 Windows 的指令提示字元一致。&#xA;&#xA;可以使用以下取代標記實現相對路徑（{verpath}、{verindie}、{minecraft} 以 \ 結尾；{path}、{java} 不以 \ 結尾，拼接時需自行補上）：&#xA; · {path}：PCL CE 的執行目錄&#xA; · {minecraft}：.minecraft 資料夾&#xA; · {verpath}：實例資料夾（.minecraft\versions\實例名\）&#xA; · {verindie}：開啟實例隔離時等同實例資料夾，未開啟時等同 .minecraft 資料夾&#xA; · {java}：遊戲執行時的 Java 資料夾&#xA;&#xA;除此之外，也支援以下取代標記：&#xA; · {user}：玩家名字&#xA; · {login}：玩家的登入方式&#xA; · {uuid}：玩家的 UUID&#xA; · {name}：遊戲實例名&#xA; · {date}、{time}：目前的系統時間&#xA; · {version}：遊戲對應的原版版本號&#xA;&#xA;例如：&#xA; · "{verpath}test.exe" ：執行實例資料夾下的 test.exe 程式&#xA; · "{java}\java.exe" -jar "{verpath}test.jar" ：用遊戲所用的 Java 執行實例資料夾下的 test.jar&#xA; · notepad "{verindie}options.txt" ：使用記事本開啟該實例的設定檔&#xA;&#xA;涉及路徑的操作最好都打上雙引號，以避免路徑中的空格導致執行失敗。&#xA;執行指令時，指令列所在的目錄是目前的 .minecraft 資料夾。</sys:String>
+-    <sys:String x:Key="Instance.Setup.Advanced.PreLaunchCommand.ToolTip.Posix">該項不會覆蓋全域設定：啟動時會先執行全域設定的指令，再執行實例設定的指令。&#xA;&#xA;在 Minecraft 啟動前執行特定指令或程式，使用 POSIX Shell 語法。路徑以 / 分隔，Java 可透過 "{java}/java" 引用。&#xA;&#xA;可以使用以下取代標記實現相對路徑（{verpath}、{verindie}、{minecraft} 以 / 結尾；{path}、{java} 不以 / 結尾，拼接時需自行補上）：&#xA; · {path}：PCL CE 的執行目錄&#xA; · {minecraft}：.minecraft 資料夾&#xA; · {verpath}：實例資料夾&#xA; · {verindie}：開啟實例隔離時等同實例資料夾，未開啟時等同 .minecraft 資料夾&#xA; · {java}：遊戲執行時的 Java 資料夾&#xA;&#xA;除此之外，也支援以下取代標記：&#xA; · {user}：玩家名字&#xA; · {login}：玩家的登入方式&#xA; · {uuid}：玩家的 UUID&#xA; · {name}：遊戲實例名&#xA; · {date}、{time}：目前的系統時間&#xA; · {version}：遊戲對應的原版版本號&#xA;&#xA;例如：&#xA; · sh "{verpath}test.sh" ：執行實例資料夾下的 test.sh 腳本（直接執行需先 chmod +x）&#xA; · "{java}/java" -jar "{verpath}test.jar" ：用遊戲所用的 Java 執行實例資料夾下的 test.jar&#xA; · xdg-open "{verindie}options.txt" ：用系統預設程式開啟該實例的設定檔（macOS 上為 open）&#xA;&#xA;涉及路徑的操作最好都打上雙引號，以避免路徑中的空格導致執行失敗。&#xA;執行指令時，指令列所在的目錄是目前的 .minecraft 資料夾。</sys:String>
++    <sys:String x:Key="Instance.Setup.Advanced.PreLaunchCommand.ToolTip">該項不會覆蓋全域設定：啟動時會先執行全域設定的指令，再執行實例設定的指令。&#xA;&#xA;在 Minecraft 啟動前執行特定指令或程式，語法與 Windows 的指令提示字元一致。&#xA;&#xA;可以使用以下取代標記實現相對路徑（路徑均以 \ 結尾）：&#xA; · {path}：PCL CE 的 exe 檔案所在的資料夾&#xA; · {minecraft}：.minecraft 資料夾&#xA; · {verpath}：實例資料夾（.minecraft\versions\實例名\）&#xA; · {verindie}：開啟實例隔離時等同實例資料夾，未開啟時等同 .minecraft 資料夾&#xA; · {java}：遊戲執行時的 Java 資料夾&#xA;&#xA;除此之外，也支援以下取代標記：&#xA; · {user}：玩家名字&#xA; · {login}：玩家的登入方式&#xA; · {uuid}：玩家的 UUID&#xA; · {name}：遊戲實例名&#xA; · {date}、{time}：目前的系統時間&#xA; · {version}：遊戲對應的原版版本號&#xA;&#xA;例如：&#xA; · "{verpath}test.exe" ：執行實例資料夾下的 test.exe 程式&#xA; · "{java}java.exe" -jar "{verpath}test.jar" ：用 Java 執行實例資料夾下的 test.jar&#xA; · notepad "{verindie}options.txt" ：使用記事本開啟該實例的設定檔&#xA;&#xA;涉及路徑的操作最好都打上雙引號，以避免路徑中的空格導致執行失敗。&#xA;執行指令時，指令列所在的目錄是目前的 .minecraft 資料夾。</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.UseDebugLog4j">使用除錯級別 log4j 設定檔</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.UseDebugLog4j.Message">本選項會修改遊戲日誌層級修改為最低，大量日誌輸出會消耗大量磁碟空間並可能影響遊戲效能。這也可能帶來一定安全風險。如果你不知道你在做什麼，不要修改此選項！&#xA;你確認要繼續修改嗎？</sys:String>
+     <sys:String x:Key="Instance.Setup.Advanced.UseGlobalProxy">跟隨啟動器網路 Proxy 設定</sys:String>
+@@ -1526,18 +1516,9 @@
+     <sys:String x:Key="Launch.Account.Auth.OAuthLogin">開始 OAuth 登入</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.UsePassword">»   使用密碼登入</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.UseOAuth">»   使用 OAuth 登入</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.CloseBlocked">瀏覽器不允許此頁面自行關閉，請手動關閉此分頁。</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.ErrorTitle">發生錯誤</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Failed">授權失敗，請返回啟動器重試。</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.StatusFetchFailed">無法取得授權結果（HTTP {0}）。</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Success">已完成登入授權，現在可以安全關閉瀏覽器視窗。</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Title">授權結果已傳回</sys:String>
+-    <sys:String x:Key="Launch.Account.Auth.OAuth.Page.Welcome">歡迎回來，{0}！</sys:String>
+ 
+     <!-- Launch.Account.LoginDialog -->
+ 
+-    <sys:String x:Key="Launch.Account.LoginDialog.BrowserCompleted">授權結果已傳送至啟動器，現在可以關閉此頁面。</sys:String>
+-    <sys:String x:Key="Launch.Account.LoginDialog.BrowserInstructions">已在瀏覽器中開啟 Microsoft 登入頁面，請在網頁中完成登入。&#xA;&#xA;登入完成後啟動器會自動繼續。如果網頁沒有開啟或載入失敗，請點擊 [重新開啟網頁]。</sys:String>
+     <sys:String x:Key="Launch.Account.LoginDialog.CopyCode">複製代號</sys:String>
+     <sys:String x:Key="Launch.Account.LoginDialog.Error.Init">微軟驗證對話方塊初始化失敗</sys:String>
+     <sys:String x:Key="Launch.Account.LoginDialog.Error.Load">微軟驗證對話方塊載入失敗</sys:String>
+@@ -1740,7 +1721,6 @@
+     <sys:String x:Key="Launch.Skin.Cape.Name.MoonlightTrail">Moonlight Trail 披風</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.Pan">薄煎餅披風</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.PurpleHeart">紫色愛心披風</sys:String>
+-    <sys:String x:Key="Launch.Skin.Cape.Name.SnowGolem">雪傀儡披風</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.Translator">Crowdin 翻譯者披風</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.TranslatorChinese">Crowdin 中文翻譯者披風</sys:String>
+     <sys:String x:Key="Launch.Skin.Cape.Name.Vanilla">原版披風</sys:String>
+@@ -2561,15 +2541,19 @@
      <sys:String x:Key="Setup.About.SpecialThanks.GoBlog">轉到部落格</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.Info.Bmclapi">提供 BMCLAPI 鏡像來源和 Forge 安裝工具，詳見 https://bmclapi.bangbang93.com</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.Info.Cloud">提供了 PCL CE 的相關雲服務</sys:String>
@@ -884,7 +2195,241 @@ index 6f88f13..05e716a 100644
      <sys:String x:Key="Setup.About.SpecialThanks.Name.Yunmoan">雲默安 @ 至遠光輝</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.Name.Z0z0r4">z0z0r4</sys:String>
      <sys:String x:Key="Setup.About.SpecialThanks.OpenMcmod">開啟百科</sys:String>
-@@ -3197,6 +3201,22 @@
+@@ -2771,7 +2755,8 @@
+     <sys:String x:Key="Setup.Launch.Advanced.DisableCrashAnalysis">停用自動崩潰分析</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableCrashAnalysis.ToolTip">啟用後，遊戲崩潰時將不再自動彈出崩潰分析頁面。</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableJlw">停用 Java Launch Wrapper</sys:String>
+-    <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.UnsupportedNoticeToolTip">在啟動遊戲時不使用 Java Launch Wrapper 進行包裝。&#xA;JLW 僅支援 Windows x86/x64 平台，因此已被強制停用。</sys:String>
++    <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.Arm64Notice">在啟動遊戲時不使用 Java Wrapper 進行包裝。&#xA;由於系統為 ARM64 架構，Java Wrapper 已被強制停用。</sys:String>
++    <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.Arm64ToolTip">在啟動遊戲時不使用 Java Wrapper 進行包裝。&#xA;由於系統為 ARM64 架構，Java Wrapper 已被強制停用。</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableJlw.ToolTip">PCL CE 會使用 Java Launch Wrapper 來修復舊版本 Java 在中文路徑下無法啟動的問題。&#xA;如果這被反作弊攔截，或遇到其他問題，也可以將其關閉。</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableLF">停用 LegacyFix</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.DisableLF.ToolTip">PCL CE 會在啟動 1.5.x 及以下版本時使用 LegacyFix 來改善舊版本遊戲體驗和修復相容性問題。</sys:String>
+@@ -2788,8 +2773,7 @@
+     <sys:String x:Key="Setup.Launch.Advanced.JvmHead.ToolTip">啟動 Minecraft 時使用的額外 JVM 參數，除非有確定把握，否則請不要修改。&#xA;支援 Minecraft 實例 JSON 中的字串取代標記，例如 ${library_directory}。</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.MoreInInstanceSetup">你還可以在實例獨立設定中找到更多高階啟動選項。</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand">啟動前執行指令</sys:String>
+-    <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.ToolTip">在 Minecraft 啟動前執行特定指令或程式，語法與 Windows 的指令提示字元一致。&#xA;&#xA;可以使用以下取代標記實現相對路徑（{verpath}、{verindie}、{minecraft} 以 \ 結尾；{path}、{java} 不以 \ 結尾，拼接時需自行補上）：&#xA; · {path}：PCL CE 的執行目錄&#xA; · {minecraft}：.minecraft 資料夾&#xA; · {verpath}：實例資料夾（.minecraft\versions\實例名\）&#xA; · {verindie}：開啟實例隔離時等同實例資料夾，未開啟時等同 .minecraft 資料夾&#xA; · {java}：遊戲執行時的 Java 資料夾&#xA;&#xA;除此之外，也支援以下取代標記：&#xA; · {user}：玩家名字&#xA; · {login}：玩家的登入方式&#xA; · {uuid}：玩家的 UUID&#xA; · {name}：遊戲實例名&#xA; · {date}、{time}：目前的系統時間&#xA; · {version}：遊戲對應的原版版本號&#xA;&#xA;例如：&#xA; · "{verpath}test.exe" ：執行實例資料夾下的 test.exe 程式&#xA; · "{java}\java.exe" -jar "{verpath}test.jar" ：用遊戲所用的 Java 執行實例資料夾下的 test.jar&#xA; · notepad "{verindie}options.txt" ：使用記事本開啟該實例的設定檔&#xA;&#xA;涉及路徑的操作最好都打上雙引號，以避免路徑中的空格導致執行失敗。&#xA;執行指令時，指令列所在的目錄是目前的 .minecraft 資料夾。</sys:String>
+-    <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.ToolTip.Posix">在 Minecraft 啟動前執行特定指令或程式，使用 POSIX Shell 語法。路徑以 / 分隔，Java 可透過 "{java}/java" 引用。&#xA;&#xA;可以使用以下取代標記實現相對路徑（{verpath}、{verindie}、{minecraft} 以 / 結尾；{path}、{java} 不以 / 結尾，拼接時需自行補上）：&#xA; · {path}：PCL CE 的執行目錄&#xA; · {minecraft}：.minecraft 資料夾&#xA; · {verpath}：實例資料夾&#xA; · {verindie}：開啟實例隔離時等同實例資料夾，未開啟時等同 .minecraft 資料夾&#xA; · {java}：遊戲執行時的 Java 資料夾&#xA;&#xA;除此之外，也支援以下取代標記：&#xA; · {user}：玩家名字&#xA; · {login}：玩家的登入方式&#xA; · {uuid}：玩家的 UUID&#xA; · {name}：遊戲實例名&#xA; · {date}、{time}：目前的系統時間&#xA; · {version}：遊戲對應的原版版本號&#xA;&#xA;例如：&#xA; · sh "{verpath}test.sh" ：執行實例資料夾下的 test.sh 腳本（直接執行需先 chmod +x）&#xA; · "{java}/java" -jar "{verpath}test.jar" ：用遊戲所用的 Java 執行實例資料夾下的 test.jar&#xA; · xdg-open "{verindie}options.txt" ：用系統預設程式開啟該實例的設定檔（macOS 上為 open）&#xA;&#xA;涉及路徑的操作最好都打上雙引號，以避免路徑中的空格導致執行失敗。&#xA;執行指令時，指令列所在的目錄是目前的 .minecraft 資料夾。</sys:String>
++    <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.ToolTip">在 Minecraft 啟動前執行特定指令或程式，語法與 Windows 的指令提示字元一致。&#xA;&#xA;可以使用以下取代標記實現相對路徑（路徑均以 \ 結尾）：&#xA; · {path}：PCL CE 的 exe 檔案所在的資料夾&#xA; · {minecraft}：.minecraft 資料夾&#xA; · {verpath}：實例資料夾（.minecraft\versions\實例名\）&#xA; · {verindie}：開啟實例隔離時等同實例資料夾，未開啟時等同 .minecraft 資料夾&#xA; · {java}：遊戲執行時的 Java 資料夾&#xA;&#xA;除此之外，也支援以下取代標記：&#xA; · {user}：玩家名字&#xA; · {login}：玩家的登入方式&#xA; · {uuid}：玩家的 UUID&#xA; · {name}：遊戲實例名&#xA; · {date}、{time}：目前的系統時間&#xA; · {version}：遊戲對應的原版版本號&#xA;&#xA;例如：&#xA; · "{verpath}test.exe" ：執行實例資料夾下的 test.exe 程式&#xA; · "{java}java.exe" -jar "{verpath}test.jar" ：用 Java 執行實例資料夾下的 test.jar&#xA; · notepad "{verindie}options.txt" ：使用記事本開啟該實例的設定檔&#xA;&#xA;涉及路徑的操作最好都打上雙引號，以避免路徑中的空格導致執行失敗。&#xA;執行指令時，指令列所在的目錄是目前的 .minecraft 資料夾。</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.PreLaunchCommand.Wait">等待指令執行完成後再繼續啟動</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.Renderer.DirectX12">DirectX12（d3d12）</sys:String>
+     <sys:String x:Key="Setup.Launch.Advanced.Renderer.GameDefault">遊戲預設</sys:String>
+@@ -2830,10 +2814,10 @@
+     <sys:String x:Key="Setup.Launch.Options.IpStack.JavaDefault">Java 預設</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.IpStack.Label">IP 協議偏好</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.IpStack.ToolTip">透過設定 Java 虛擬機器參數來設定 Minecraft 的 IP 協議版本偏好。&#xA;一般建議設定為 "IPv4 優先"，這能確保 PCL CE 大廳正常運作。&#xA;如果有手動 IPv6 連線等需要，可以選擇其他選項。&#xA;&#xA;IPv4 優先：-Djava.net.preferIPv4Stack=true&#xA;預設：不新增額外參數&#xA;IPv6 優先：-Djava.net.preferIPv6Stack=true</sys:String>
+-    <sys:String x:Key="Setup.Launch.Options.MsAuth.AuthorizationCode">授權程式碼流</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.MsAuth.DeviceCode">裝置程式碼流</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.MsAuth.Label">微軟驗證方式</sys:String>
+-    <sys:String x:Key="Setup.Launch.Options.MsAuth.ToolTip">授權程式碼流會在瀏覽器中開啟 Microsoft 登入頁面，登入完成後自動返回啟動器，流程更為簡單。&#xA;裝置程式碼流需要在網頁中輸入授權碼，但允許你在任意裝置上開啟網頁進行驗證。&#xA;如果使用授權程式碼流登入遇到問題，可以嘗試使用裝置程式碼流。&#xA;如果正在公用電腦上臨時登入帳戶，推薦使用裝置程式碼流。</sys:String>
++    <sys:String x:Key="Setup.Launch.Options.MsAuth.ToolTip">Web 帳戶管理器的微軟驗證流程更為簡單，而裝置程式碼流允許你在任意裝置上開啟網頁進行驗證。&#xA;如果使用 Web 帳戶管理器登入遇到問題，可以嘗試使用裝置程式碼流。&#xA;如果正在公用電腦上臨時登入帳戶，推薦使用裝置程式碼流。&#xA;&#xA;由於部分依賴元件存在較多問題，該選項暫時強制指定為裝置程式碼流。</sys:String>
++    <sys:String x:Key="Setup.Launch.Options.MsAuth.WebManager">Web 帳戶管理器（暫時強制裝置程式碼流）</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.Priority.AboveNormal">高（優先保證遊戲執行，遊戲效能更佳，但可能造成其他程式卡頓）</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.Priority.BelowNormal">低（優先保證其他程式執行，但可能讓遊戲卡頓，適合掛機時使用）</sys:String>
+     <sys:String x:Key="Setup.Launch.Options.Priority.High">極高（謹慎使用，可能嚴重影響其他程式執行）</sys:String>
+@@ -2918,89 +2902,6 @@
+     <sys:String x:Key="Setup.Log.Clear.Success">清理日誌檔案成功！</sys:String>
+     <sys:String x:Key="Setup.Log.ClearHistory">清理歷史日誌</sys:String>
+     <sys:String x:Key="Setup.Log.CurrentSuffix">{0} (目前)</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Collecting">正在收集裝置資訊…</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Copy">複製到剪貼簿</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export">匯出為 TXT</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.Failed">裝置資訊儲存失敗</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.Filter">PCL CE 裝置資訊|*.txt</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.SaveTitle">匯出裝置資訊</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Export.Success">裝置資訊儲存成功！</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Administrator">管理員權限</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Architecture">系統架構</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.AvailableMemory">可用記憶體</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ClrVersion">CLR 版本</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.CodePage">預設字碼頁</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.CommandLine">命令列參數</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.CpuName">CPU 型號</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Culture">區域格式</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.BiosVersion">BIOS</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DataDisk">資料目錄可用空間</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DeviceModel">裝置型號</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GameDirectory">遊戲目錄</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GameDisk">遊戲目錄可用空間</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuCodename">核心代號</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.IPv6">IPv6 支援</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Kernel">核心</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OsBuild">系統組建</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.PhysicalCores">實體核心</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.SystemUptime">系統執行時間</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Device">裝置</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Storage">儲存</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.DiskFree">{0} GiB 可用 / {1} GiB</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.IPv6.Public">公網</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.IPv6.Rfc4193">唯一本機位址</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.IPv6.Unavailable">不可用</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DataDirectory">資料目錄</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DesktopEnvironment">桌面環境</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayCount">顯示器數量</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayName">顯示器 {0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayProtocol">顯示協定</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayResolution">解析度</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayScaling">縮放比例</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DisplayWorkArea">工作區</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.DotNetRuntime">.NET 執行階段</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Dpi">介面 DPI</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ExecutablePath">執行檔</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuDriver">驅動程式版本</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuMemory">顯示記憶體</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuName">顯示卡 {0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.GpuNone">未偵測到圖形裝置</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Graphics">圖形裝置</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Is64Bit">64 位元系統</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LauncherId">識別碼</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LauncherVersion">啟動器版本</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LogDirectory">日誌目錄</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.LogicalProcessors">邏輯處理器</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.MachineName">裝置名稱</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.MemoryUsage">記憶體使用率</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OperatingSystem">作業系統</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OsDescription">系統描述</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.OsVersion">系統版本</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.PackageKind">安裝形式</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.PackageKindPortable">可攜版</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ProcessArchitecture">處理程序架構</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.ProcessMemory">處理程序記憶體</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.TimeZone">時區</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.TotalMemory">實體記憶體</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.UiLanguage">介面語言</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Field.Uptime">執行時間</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Display">顯示</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Graphics">圖形裝置</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Launcher">啟動器</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Memory">記憶體</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.OperatingSystem">作業系統</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Overview">概覽</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Processor">處理器</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Section.Runtime">執行階段</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Summary.Caption">目前裝置</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Summary.DeviceLine">PCL CE {0} · {1}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Summary.HardwareLine">{0} · {1}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Text.CapturedAt">產生時間：{0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Text.Header">PCL CE 裝置資訊</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Text.LauncherVersion">啟動器版本：{0}</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Title">裝置資訊</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.None">無</sys:String>
+-    <sys:String x:Key="Setup.Log.Device.Value.PrimarySuffix">（主顯示器）</sys:String>
+     <sys:String x:Key="Setup.Log.Export">匯出日誌</sys:String>
+     <sys:String x:Key="Setup.Log.ExportAll">匯出全部日誌</sys:String>
+     <sys:String x:Key="Setup.Log.ExportFailed">日誌儲存失敗</sys:String>
+@@ -3076,10 +2977,6 @@
+     <sys:String x:Key="Setup.Misc.System.ImportSettings.SelectTitle">選擇設定檔</sys:String>
+     <sys:String x:Key="Setup.Misc.System.ImportSettings.Success.Message">設定匯入成功！請重啟 PCL CE 以應用設定……</sys:String>
+     <sys:String x:Key="Setup.Misc.System.ImportSettings.Success.Restart">重啟</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints">重置提示狀態</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints.Title">重置確認</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints.Message">是否要重置提示狀態？該操作會重新啟動 PCL 且無法復原。</sys:String>
+-    <sys:String x:Key="Setup.Misc.System.ResetHints.Confirm">確定並重新啟動</sys:String>
+     <sys:String x:Key="Setup.Misc.System.MaxLogLines">即時日誌行數</sys:String>
+     <sys:String x:Key="Setup.Misc.System.MaxLogLines.ToolTip">即時日誌功能中最大顯示行數，超過該值會自動刪除舊的日誌。</sys:String>
+     <sys:String x:Key="Setup.Misc.System.MaxLogLines.Unlimited">無限制</sys:String>
+@@ -3120,25 +3017,13 @@
+     <sys:String x:Key="Setup.Ui.Background.ColorOverlay">疊加彩色背景</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.ContentAdapt">內容自適應方式</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.NoAvailableContent">未偵測到可用背景內容！</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.OpenFolder.ToolTip">將背景圖片或影片放到該資料夾，PCL CE 將會在每次開啟時隨機載入其中的一個</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.OpenFolder.ToolTip">將背景圖片放到該資料夾，PCL CE 將會在每次開啟時隨機載入其中的一張圖片</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.Refresh">重新整理背景內容</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.Refresh.Success">背景內容已重新整理：{0}</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Refresh.ToolTip">隨機載入資料夾內的一個背景圖片或影片</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.Refresh.ToolTip">隨機載入資料夾內的一張背景圖片</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.Title">背景內容</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.TitleDefault">背景內容</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.TitleWithCount">背景內容（{0} 個）</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg">FFmpeg 路徑</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Hint">自動偵測</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.ToolTip">留空時自動偵測 PATH、PCL/ffmpeg 和常見安裝位置</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Browse">瀏覽...</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Detect">偵測</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Available">已偵測到 FFmpeg：{0}</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.NotFound">未偵測到 FFmpeg，無法播放影片背景。請安裝 FFmpeg，或將 ffmpeg 加入 PATH，或指定其路徑。</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.Invalid">無法執行指定的 FFmpeg：{0}</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.ServiceUnavailable">外部命令服務未初始化，無法偵測 FFmpeg</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.FileFilter">FFmpeg 執行檔|ffmpeg*|所有檔案|*</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Ffmpeg.SelectTitle">選擇 FFmpeg 執行檔</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.Refresh.Failed">重新整理背景內容失敗，請查看記錄以了解詳情</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.TitleDefault">背景圖片</sys:String>
++    <sys:String x:Key="Setup.Ui.Background.TitleWithCount">背景圖片（{0} 張）</sys:String>
+ 
+     <!-- Setup.Ui.Background.Suit -->
+ 
+@@ -3157,11 +3042,7 @@
+ 
+     <!-- Setup.Ui.Basic -->
+ 
+-    <sys:String x:Key="Setup.Ui.Basic.AdvancedMaterial">高階材質</sys:String>
+-    <sys:String x:Key="Setup.Ui.Basic.AdvancedMaterial.ToolTip">啟用此功能後會在部分透明區域（例如卡片）實現模糊效果。&#xA;請注意，該功能會消耗大量 GPU 算力，並導致卡頓！</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.BlueHint">藍色，藍色，還是藍色！想要逃離藍色困境？請使用官方快照版！</sys:String>
+-    <sys:String x:Key="Setup.Ui.Basic.BlurRadius">模糊半徑</sys:String>
+-    <sys:String x:Key="Setup.Ui.Basic.BlurRadius.ToolTip">設定模糊效果的取樣半徑，值越大模糊效果越強。</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.GetSnapshot">取得官方快照版</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.LockWindow">鎖定啟動器大小</sys:String>
+     <sys:String x:Key="Setup.Ui.Basic.Opacity">不透明度</sys:String>
+@@ -3177,7 +3058,6 @@
+     <sys:String x:Key="Setup.Ui.FeatureHide.SubInstance">子畫面 實例設定</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.SubSetup">子畫面 設定</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.SubTools">子畫面 工具</sys:String>
+-    <sys:String x:Key="Setup.Ui.FeatureHide.SubDownload">子畫面 下載</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.TemporaryHint">按 F12 即可暫時關閉功能隱藏設定。千萬別忘了，要不然設定就改不回來了……</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Title">功能隱藏</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.TitleTemporarilyDisabled">功能隱藏（已暫時關閉，按 F12 以重新啟用）</sys:String>
+@@ -3195,7 +3075,6 @@
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.GameManage">管理</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.InstanceSelect">實例管理</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.InstanceSelect.ToolTip">隱藏啟動按鈕下方的實例選擇與實例設定入口。</sys:String>
+-    <sys:String x:Key="Setup.Ui.FeatureHide.Item.Installation">安裝包</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.Java">Java</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.Language">語言</sys:String>
+     <sys:String x:Key="Setup.Ui.FeatureHide.Item.Launch">啟動</sys:String>
+@@ -3267,10 +3146,6 @@
+     <sys:String x:Key="Setup.Ui.Logo.ClearImage">清除圖片</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.Image">圖片</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.LeftAlign">標題列置左</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle">macOS 標題列樣式</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle.OnlyMacOS">此選項僅在 macOS 上生效。</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle.Separate">獨立標題列</sys:String>
+-    <sys:String x:Key="Setup.Ui.Logo.MacTitleBarStyle.Unified">融入標題列</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.None">無</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.Text">文字</sys:String>
+     <sys:String x:Key="Setup.Ui.Logo.TextLabel">標題列文字</sys:String>
+@@ -3300,13 +3175,6 @@
+     <sys:String x:Key="Setup.Ui.Theme.Color.CatBlue">龍貓藍</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Color.CrashBlue">當機藍</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Color.Hmcl">HMCL</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Color.Custom">自訂</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Hue">色相</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Sv">飽和度與明度</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Saturation">飽和度</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Lightness">明度</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.HueDelta">色相漸變</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.TitleBarGradient">標題欄漸變</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Color.SkyBlue">天空藍</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Dark">深色</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.DarkColor">深色配色</sys:String>
+@@ -3314,15 +3182,7 @@
+     <sys:String x:Key="Setup.Ui.Theme.FollowSystem">跟隨系統</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.Light">淺色</sys:String>
+     <sys:String x:Key="Setup.Ui.Theme.LightColor">淺色配色</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Title">主題與配色</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Appearance.Title">外觀模式</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Theme">主題</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Theme.ToolTip">啟動器的主題顏色，支援為每個外觀模式單獨設定主題。</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Mode.Light">淺色模式</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Mode.Dark">深色模式</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Palette">主題色階</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.Title">自訂配色</sys:String>
+-    <sys:String x:Key="Setup.Ui.Theme.Custom.InvalidColor">顏色格式無效</sys:String>
++    <sys:String x:Key="Setup.Ui.Theme.Title">主題</sys:String>
+ 
+     <!-- Setup.Update -->
+ 
+@@ -3341,6 +3201,27 @@
      <sys:String x:Key="Setup.Update.Error.NetworkFailed">無法取得最新版本資訊，請檢查網路連線</sys:String>
      <sys:String x:Key="Setup.Update.Install">下載並安裝</sys:String>
      <sys:String x:Key="Setup.Update.Flatpak">請透過 Flatpak 或軟體中心更新</sys:String>
@@ -896,6 +2441,11 @@ index 6f88f13..05e716a 100644
 +    <sys:String x:Key="Setup.Update.Fork.Download.Zip">下載改版壓縮檔</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Download.Page">開啟改版下載頁</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Download.Exe">下載改版 exe</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.DownloadFailed">下載改版更新失敗，請檢查網路後重試</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Error.HashMismatch">改版更新檔案校驗失敗，可能下載不完整，請重試</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Retry">重試下載</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Progress">正在下載 {0}%</sys:String>
++    <sys:String x:Key="Setup.Update.Fork.Download.Install">安裝改版更新</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Desc.New">發現新的改版版本，發佈於 {0}</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Desc.Latest">改版已是最新（發佈於 {0}）</sys:String>
 +    <sys:String x:Key="Setup.Update.Fork.Changelog.View">查看改版更新日誌</sys:String>
@@ -907,3 +2457,36 @@ index 6f88f13..05e716a 100644
      <sys:String x:Key="Setup.Update.OpenDownload">開啟下載頁</sys:String>
      <sys:String x:Key="Setup.Update.Latest">已是最新版本</sys:String>
      <sys:String x:Key="Setup.Update.MirrorChyanCdk.Get">取得 CDK</sys:String>
+@@ -3450,7 +3331,6 @@
+     <sys:String x:Key="Tools.GameLink.Error.ServerMessage">與大廳伺服器的連線出現錯誤。&#xA;&#xA;原始錯誤資訊：&#xA;{0}</sys:String>
+     <sys:String x:Key="Tools.GameLink.Error.UpdateRequired">請更新到最新版 PCL CE 以使用大廳</sys:String>
+     <sys:String x:Key="Tools.GameLink.Eula.Disabled">連線功能已停用！</sys:String>
+-    <sys:String x:Key="Tools.GameLink.Eula.NotAccepted">你尚未同意連線大廳說明與條款</sys:String>
+     <sys:String x:Key="Tools.GameLink.Eula.RevokeConfirm">你確認要復原連線協議授權嗎？</sys:String>
+     <sys:String x:Key="Tools.GameLink.Eula.RevokeTitle">復原授權確認</sys:String>
+     <sys:String x:Key="Tools.GameLink.Exit.ConfirmMessage">你確認要退出大廳嗎？</sys:String>
+@@ -3806,9 +3686,9 @@
+     <sys:String x:Key="Launch.Account.Auth.OAuth.CallbackParseFailed">回调参数解析出错</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.OAuth.CallbackReadFailed">读取回调内容出错</sys:String>
+     <sys:String x:Key="Launch.Account.Auth.OAuth.ProfileFetchFailed">获取用户信息失败，请尝试重新登录</sys:String>
+-    <sys:String x:Key="Launch.Skin.Cape.Name.Aurora">極光披風</sys:String>
+-    <sys:String x:Key="Launch.Skin.Cape.Name.Hero">英雄披風</sys:String>
+-    <sys:String x:Key="Launch.Skin.Cape.Name.Twisted">扭曲披風</sys:String>
++    <sys:String x:Key="Launch.Skin.Cape.Name.Aurora">极光披风</sys:String>
++    <sys:String x:Key="Launch.Skin.Cape.Name.Hero">英雄披风</sys:String>
++    <sys:String x:Key="Launch.Skin.Cape.Name.Twisted">扭曲披风</sys:String>
+     <sys:String x:Key="Main.April.Hint1">放弃吧！只需要点一下右下角的小白旗……</sys:String>
+     <sys:String x:Key="Main.April.Hint2">看到右下角的那面小白旗了吗？</sys:String>
+     <sys:String x:Key="Main.April.Hint3">这里建议点一下右下角的小白旗投降呢.jpg</sys:String>
+@@ -3827,10 +3707,8 @@
+     <sys:String x:Key="Setup.Misc.System.Telemetry.Unavailable">此版本受到修改或非官方构建，Sentry 回报不可用</sys:String>
+     <sys:String x:Key="Tools.Test.Dependency.Package.D3DMappingLayers">OpenGL 兼容包</sys:String>
+     <sys:String x:Key="Tools.Test.Dependency.Package.WebpImageExtension">WebP 组件包</sys:String>
+-    <sys:String x:Key="Setup.Ui.Error.BackgroundVideoUnsupported">重新整理背景內容失敗。無法解碼該影片，請確認檔案完整，或使用轉檔工具轉換為常見格式後再試。</sys:String>
++    <sys:String x:Key="Setup.Ui.Error.BackgroundVideoUnsupported">重新整理背景內容失敗。該影片檔案可能並非 H.264（AVC）格式。請使用影片轉檔工具將其轉檔為 H.264（AVC）後再試。</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.ImageLoadFailed">圖片載入失敗，嘗試將檔案作為影片播放：{0}</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.PauseVideo">遊戲啟動後暫停影片背景，遊戲退出後重新播放</sys:String>
+     <sys:String x:Key="Setup.Ui.Background.PauseVideo.ToolTip">若啟用此項設定，遊戲時將無法重新整理背景</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.HardwareAcceleration">影片背景使用硬體加速解碼</sys:String>
+-    <sys:String x:Key="Setup.Ui.Background.HardwareAcceleration.ToolTip">優先使用 FFmpeg 硬體解碼以降低 CPU 使用率；硬體不可用時自動回退到軟體解碼。硬體解碼可能增加顯示記憶體使用量。</sys:String>
+ </ResourceDictionary>
