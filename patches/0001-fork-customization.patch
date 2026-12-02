@@ -70,6 +70,69 @@ index e46552e..f5fa6f5 100644
          Assert.IsFalse(result.IsRestricted);
      }
  
+diff --git a/PCL.Core/App/Essentials/BuildProvenance.cs b/PCL.Core/App/Essentials/BuildProvenance.cs
+index 510f183..6a7aab2 100644
+--- a/PCL.Core/App/Essentials/BuildProvenance.cs
++++ b/PCL.Core/App/Essentials/BuildProvenance.cs
+@@ -16,7 +16,11 @@ internal static class BuildProvenance
+     // 只是检测到程序不是官方构建版之后关掉 Sentry 回报，以此减少我们的统计压力
+     // 如果你正在制作 PCL-CE 的 fork 而不是进行二进制修补，你可以放心关闭、忽略甚至移除此功能，
+     // 因为通过代码构建的 PCL-CE 或其 fork 一般不会带有我们的 Sentry 汇报端点，此功能就无用了
+-    public const bool Enabled = true;
++    // 本仓库是 PCL-CE 的 fork：构建产物不会带有官方 Sentry 端点，这项「是否为官方构建」的
++    // 校验既无意义又会在每次启动时向官方 API 发一次请求，因此在这里直接关闭。
++    // 用 static readonly 而非 const：const 会让编译器把下方分支判为「不可达代码」（CS0162），
++    // 而 CI 配置将警告视为错误。
++    public static readonly bool Enabled = false;
+ 
+     // 如果你在做 PCL-CE fork 并且有自己的 Sentry，记得改掉这里的地址！
+     private const string ReleaseApiUrl = "https://api.github.com/repos/PCL-Community/PCL-CE/releases/tags/v";
+diff --git a/PCL.Core/App/Essentials/TelemetryService.cs b/PCL.Core/App/Essentials/TelemetryService.cs
+index f448fe1..77a024d 100644
+--- a/PCL.Core/App/Essentials/TelemetryService.cs
++++ b/PCL.Core/App/Essentials/TelemetryService.cs
+@@ -27,9 +27,11 @@ public sealed partial class TelemetryService
+     {
+         Context.Info("开始初始化 Sentry SDK");
+         var dsn = EnvironmentInterop.GetSecret("SENTRY_DSN");
+-        if (dsn is null)
++        if (string.IsNullOrWhiteSpace(dsn))
+         {
+-            Context.Warn("未找到 Sentry DSN");
++            // 本 fork 的构建不注入官方 Sentry DSN（也不应把遥测送到上游仓库），
++            // 这属于预期行为，用 Debug 记录即可，避免每次启动都弹一条告警提示。
++            Context.Debug("未配置 Sentry DSN，遥测上报已跳过");
+             return;
+         }
+ 
+diff --git a/PCL.Core/App/IoC/DependencyGroups.cs b/PCL.Core/App/IoC/DependencyGroups.cs
+index 8919042..2cab297 100644
+--- a/PCL.Core/App/IoC/DependencyGroups.cs
++++ b/PCL.Core/App/IoC/DependencyGroups.cs
+@@ -14,13 +14,20 @@ public static partial class DependencyGroups
+     
+     public static bool InvokeInjection(Delegate injection, string identifier, AttributeTargets targets)
+     {
+-        if (!_GroupMap.TryGetValue(identifier, out var groups)) return false;
++        // 完全没有该标识的注册项，说明没有任何类型被标记（例如当前仓库里没有任何
++        // [RegisterRpc] 属性），属于「无需注入」而不是失败，直接视为成功。
++        if (!_GroupMap.TryGetValue(identifier, out var groups)) return true;
++
++        // 没有针对某个目标的注册项，说明该类型根本没有被标记（例如当前仓库里没有任何
++        // [RegisterRpc] 属性），这属于「无需注入」而不是失败。此前这里直接返回 false，
++        // 会让每次启动都打印一条「Dependency injection failed: rpc-property@...」告警并被
++        // 当作 UI 提示弹出，属于误报。
+         var targetGroups = new List<DependencyGroup>();
+         foreach (var targetToTry in _TargetsToTry.Where(t => targets.HasFlag(t)))
+         {
+-            if (groups.GetValueOrDefault(targetToTry) is not { } group) return false;
+-            targetGroups.Add(group);
++            if (groups.GetValueOrDefault(targetToTry) is { } group) targetGroups.Add(group);
+         }
++
+         foreach (var group in targetGroups) group.InvokeInjection(injection);
+         return true;
+     }
 diff --git a/PCL.Core/App/Region/RegionPolicy.cs b/PCL.Core/App/Region/RegionPolicy.cs
 index 1440e9d..8c2bb82 100644
 --- a/PCL.Core/App/Region/RegionPolicy.cs
@@ -101,7 +164,6 @@ index 1440e9d..8c2bb82 100644
      {
          ArgumentNullException.ThrowIfNull(signals);
  
-warning: in the working copy of 'PCL.Launcher.Core/Updates/ForkBuildInfo.cs', LF will be replaced by CRLF the next time Git touches it
 -        // 仅在“时区为中国大陆”且“设备地区为中国大陆”时启用限制。
 -        // 设备地区取系统“国家或地区”设置，而不是 OOBE 时写入的设备安装地区。
 -        // 任一项无法确认或不为中国大陆，均不限制。

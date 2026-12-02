@@ -27,9 +27,11 @@ public sealed partial class TelemetryService
     {
         Context.Info("开始初始化 Sentry SDK");
         var dsn = EnvironmentInterop.GetSecret("SENTRY_DSN");
-        if (dsn is null)
+        if (string.IsNullOrWhiteSpace(dsn))
         {
-            Context.Warn("未找到 Sentry DSN");
+            // 本 fork 的构建不注入官方 Sentry DSN（也不应把遥测送到上游仓库），
+            // 这属于预期行为，用 Debug 记录即可，避免每次启动都弹一条告警提示。
+            Context.Debug("未配置 Sentry DSN，遥测上报已跳过");
             return;
         }
 

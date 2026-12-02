@@ -106,7 +106,7 @@ jobs:
       - name: Stamp fork build tag
         shell: pwsh
         run: |
-          $tag = "v${{ steps.upstream.outputs.version }}-wocowzj.${{ steps.upstream.outputs.short }}"
+          $tag = "v${{ steps.upstream.outputs.version }}-wocowzj.${{ steps.upstream.outputs.short }}.${{ github.run_number }}"
           $path = 'PCL.Launcher.Core/Updates/ForkBuildInfo.cs'
           $content = [IO.File]::ReadAllText($path)
           $content = $content.Replace('BuildTag = "";', ('BuildTag = "' + $tag + '";'))
@@ -210,7 +210,7 @@ jobs:
         if: steps.upstream.outputs.changed == 'True'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.upstream.outputs.version }}-wocowzj.${{ steps.upstream.outputs.short }}
+          tag_name: v${{ steps.upstream.outputs.version }}-wocowzj.${{ steps.upstream.outputs.short }}.${{ github.run_number }}
           name: PCL CE ${{ steps.upstream.outputs.version }} · 自动跟进 ${{ steps.upstream.outputs.short }}
           body_path: ${{ steps.notes.outputs.path }}
           draft: false
